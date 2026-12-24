@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wolf Picks</title>
+<style>
+:root{--bg:#000;--card:#17140c;--ink:#f7f2e4;--dim:#b3aa93;--gold:#e0b13c;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;padding:16px;max-width:680px;margin:auto}
+h1{color:var(--gold);margin:0;font:800 34px/1.1 Georgia,serif}p{color:var(--dim)}
+article{background:var(--card);border-left:4px solid var(--gold);padding:14px;margin:14px 0}
+h2{font-size:19px;margin:0 0 4px}h3{font-size:15px;color:var(--gold);margin:12px 0 4px}
+dl{display:grid;grid-template-columns:90px 1fr;gap:4px;margin:8px 0}dt{color:var(--dim)}dd{margin:0}
+.prop{display:flex;justify-content:space-between;gap:8px;margin:6px 0;align-items:center}
+select{background:var(--card);color:var(--ink);border:1px solid var(--gold);padding:8px;font:inherit}
+input{width:80px;background:var(--bg);color:var(--ink);border:1px solid var(--gold);padding:6px;font:inherit}
+button{background:var(--gold);color:#000;border:0;padding:8px 14px;font:700 14px system-ui}
+a{color:var(--gold)}small{color:var(--dim)}
+</style>
+</head>
+<body>
+<h1>Wolf Picks</h1>
+<p><select id="sport" aria-label="Sport" onchange="load()">
+<option value="football/nfl">NFL</option><option value="football/college-football">College football</option>
+<option value="soccer/eng.1">Premier League</option><option value="soccer/esp.1">La Liga</option><option value="soccer/usa.1">MLS</option><option value="soccer/uefa.champions">Champions League</option>
+<option value="tennis/atp">Tennis (ATP)</option><option value="tennis/wta">Tennis (WTA)</option><option value="boxing">Boxing</option></select></p>
+<p id="status">Loading games…</p>
+<button onclick="load()">Refresh</button>
+<main id="games"></main>
+<h3>Latest news</h3><ul id="news"></ul>
+<p><small>Estimates from a simple model, not guarantees. It hasn’t been tested against past results. Only bet what you can afford to lose. Gambling help: 1-800-GAMBLER.</small></p>
+<script>
+let API,STANDINGS,NFL,SIGMA,HFA,run=0;
+const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(r.status);return r.json()};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function cdf(z){const t=1/(1+.2316419*Math.abs(z));const p=.3989423*Math.exp(-z*z/2)*t*(.3193815+t*(-.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));return z>0?1-p:p}
+const pct=x=>Math.round(x*100)+'%';
+
+function teamStats(node,out={}){
+  for(const e of node.standings?.entries||[]){
+    // College standings repeat stat names for home/away splits after the
+    // overall block, and have no losses stat — take first values, and get
+    // games played from the overall record (e.g. "11-3") when needed.
+    const s={},disp={};
+    for(const x of e.stats){if(!(x.name in s)){s[x.name]=x.value;disp[x.name]=x.displayValue}}
+    let g=s.gamesPlayed||(s.losses!=null?(s.wins||0)+s.losses+(s.ties||0):0);
+    if(!g&&disp.overall)g=disp.overall.split('-').reduce((t,n)=>t+(+n||0),0);
+    if(g)out[e.team.id]={g,pf:s.pointsFor/g,pa:s.pointsAgainst/g};
+  }
+  (node.children||[]).forEach(c=>teamStats(c,out));
+  return out;
+}
+
+const bell=()=>Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(2*Math.PI*Math.random());
+function draw(x){let k=0,p=1;const L=Math.exp(-x);do{k++;p*=Math.random()}while(p>L);return k-1}
+const box=t=>`<details><summary>What happened in 10,000 simulations</summary><p>${t}</p></details>`;
+function simFootball(margin,total,h,a){
+  let hw=0,close=0,blow=0;
+  for(let i=0;i<10000;i++){
+    const m=margin+SIGMA*bell();
+    if(m>0)hw++;
+    if(Math.abs(m)<=7)close++;
+    if(Math.abs(m)>=17)blow++;
+  }
+  return box(`${esc(h)} won ${hw.toLocaleString()} and ${esc(a)} won ${(10000-hw).toLocaleString()}. The margin was 7 points or less in ${pct(close/1e4)} of runs, and 17 or more in ${pct(blow/1e4)}. The average projection is a ${Math.round(total)}-point game.`);
+}
+function simSoccer(xh,xa,h,a){
+  const n={},r=[0,0,0];
+  for(let i=0;i<10000;i++){
+    const x=draw(xh),y=draw(xa);
+    r[x>y?0:x===y?1:2]++;
+    n[x+'–'+y]=(n[x+'–'+y]||0)+1;
+  }
+  const top=Object.entries(n).sort((p,q)=>q[1]-p[1]).slice(0,3).map(([k,v])=>`${k} (${pct(v/1e4)})`).join(', ');
+  return box(`${esc(h)} won ${r[0].toLocaleString()}, ${r[1].toLocaleString()} were draws and ${esc(a)} won ${r[2].toLocaleString()}. Most common scores, home team first: ${top}.`);
+}
+
+async function load(){
+  const id=++run,path=sport.value,type=path.split('/')[0];
+  games.innerHTML=news.innerHTML='';
+  if(path==='boxing'){boxing();return}
+  status.textContent='Loading games…';
+  API='https://site.api.espn.com/apis/site/v2/sports/'+path+'/';
+  STANDINGS='https://site.api.espn.com/apis/v2/sports/'+path+'/standings';
+  NFL=path==='football/nfl';SIGMA=NFL?13.5:16;HFA=NFL?1.8:2.5;
+  get(API+'news?limit=8').then(n=>{if(id===run)news.innerHTML=n.articles.map(a=>`<li><a href="${esc(a.links?.web?.href)}">${esc(a.headline)}</a></li>`).join('')}).catch(()=>{if(id===run)news.innerHTML='<li>News didn’t load.</li>'});
+  try{
+    const board=await get(API+'scoreboard'+(path.includes('college')?'?groups=80&limit=100':''));
+    let cards;
+    if(type==='tennis')cards=await tennis(board);
+    else{
+      const stats=teamStats(await get(STANDINGS));
+      cards=await Promise.all(board.events.map(ev=>(type==='soccer'?soccer:card)(ev,stats)));
+    }
+    if(id!==run)return;
+    games.innerHTML=cards.join('');
+    status.textContent=cards.length?'Updated '+new Date().toLocaleString():'No matches listed right now.';
+  }catch(e){if(id===run)status.textContent='Couldn’t load ESPN data ('+e.message+'). Check your connection and tap Refresh.'}
+}
+
+const when=d=>`<small>${new Date(d).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>`;
+
+function soccer(ev,stats){
+  const c=ev.competitions[0];
+  const H=c.competitors.find(x=>x.homeAway==='home'),A=c.competitors.find(x=>x.homeAway==='away');
+  let html=`<article><h2>${esc(H.team.displayName)} vs ${esc(A.team.displayName)}</h2>`;
+  if(ev.status.type.state!=='pre')return html+`<p>${esc(ev.status.type.shortDetail)}: ${esc(H.score)}–${esc(A.score)}</p></article>`;
+  const h=stats[H.team.id],a=stats[A.team.id];
+  if(!h||!a)return html+when(ev.date)+'<p>Not enough team stats.</p></article>';
+  const xh=Math.max(.2,(h.pf+a.pa)/2*1.1),xa=Math.max(.2,(a.pf+h.pa)/2*.9);
+  const pois=(x,k)=>{let p=Math.exp(-x);for(let i=1;i<=k;i++)p*=x/i;return p};
+  let w=0,d=0,l=0,under=0;
+  for(let i=0;i<11;i++)for(let j=0;j<11;j++){
+    const p=pois(xh,i)*pois(xa,j);
+    if(i>j)w+=p;else if(i===j)d+=p;else l+=p;
+    if(i+j<3)under+=p;
+  }
+  return html+when(ev.date)+`<dl><dt>${esc(H.team.abbreviation)} win</dt><dd>${pct(w)}</dd><dt>Draw</dt><dd>${pct(d)}</dd><dt>${esc(A.team.abbreviation)} win</dt><dd>${pct(l)}</dd><dt>Over 2.5</dt><dd>${pct(1-under)}</dd><dt>Expected</dt><dd>${xh.toFixed(1)} to ${xa.toFixed(1)} goals</dd></dl>`+simSoccer(xh,xa,H.team.abbreviation,A.team.abbreviation)+'</article>';
+}
+
+async function tennis(board){
+  const r=await get(API+'rankings');
+  const pts=Object.fromEntries(r.rankings[0].ranks.map(x=>[x.athlete.id,x.points]));
+  const out=[];
+  for(const ev of board.events||[])for(const g of ev.groupings||[]){
+    if(!/singles/i.test(g.grouping?.slug||''))continue;
+    for(const m of g.competitions||[]){
+      if(m.status.type.state!=='pre')continue;
+      const [x,y]=m.competitors,px=pts[x?.id],py=pts[y?.id];
+      if(!px||!py)continue;
+      const p=px**.85/(px**.85+py**.85),fav=p>=.5?x:y;
+      out.push(`<article><h2>${esc(x.athlete.displayName)} vs ${esc(y.athlete.displayName)}</h2><small>${esc(ev.name)}</small><p>${esc(fav.athlete.displayName)} ${pct(Math.max(p,1-p))}, based on ranking points only</p></article>`);
+    }
+  }
+  return out;
+}
+
+function boxing(){
+  status.textContent='Type both fighters’ American odds, like -250 and 190.';
+  games.innerHTML='<article><p><input id="o1" type="number" placeholder="Fighter 1" aria-label="Fighter 1 odds" oninput="fight()"> <input id="o2" type="number" placeholder="Fighter 2" aria-label="Fighter 2 odds" oninput="fight()"></p><p id="res"></p><small>This is what the odds imply with the sportsbook’s cut removed, not an independent pick.</small></article>';
+}
+function fight(){
+  const imp=o=>o<0?-o/(100-o):100/(o+100);
+  const x=+o1.value,y=+o2.value;
+  if(Math.abs(x)<100||Math.abs(y)<100){res.textContent='';return}
+  const p=imp(x)/(imp(x)+imp(y));
+  res.textContent=`Fighter 1: ${pct(p)}. Fighter 2: ${pct(1-p)}.`;
+}
+
+async function card(ev,stats){
+  const c=ev.competitions[0],state=ev.status.type.state;
+  const H=c.competitors.find(x=>x.homeAway==='home'),A=c.competitors.find(x=>x.homeAway==='away');
+  const h=H.team.abbreviation,a=A.team.abbreviation;
+  let html=`<article><h2>${esc(A.team.displayName)} at ${esc(H.team.displayName)}</h2>`;
+  if(state!=='pre')return html+`<p>${esc(ev.status.type.shortDetail)}: ${a} ${esc(A.score)}, ${h} ${esc(H.score)}. Picks are pregame only.</p></article>`;
+  html+=`<small>${new Date(ev.date).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>`;
+  const hs=stats[H.team.id],as=stats[A.team.id];
+  if(!hs||!as)return html+'<p>Not enough team stats.</p></article>';
+
+  let margin=((hs.pf-hs.pa)-(as.pf-as.pa))/2+(c.neutralSite?0:HFA);
+  let total=(hs.pf+as.pa+as.pf+hs.pa)/2;
+  const notes=[];
+  if(NFL)try{
+    const s=await get(API+'summary?event='+ev.id);
+    for(const t of s.injuries||[])for(const i of t.injuries||[]){
+      if(i.athlete?.position?.abbreviation!=='QB'||!/out|doubtful|reserve/i.test(i.status))continue;
+      notes.push(`${t.team.abbreviation} QB ${i.athlete.displayName}: ${i.status}`);
+    }
+  }catch(e){notes.push('Injury report didn’t load')}
+
+  const o=c.odds?.[0];
+  const prob=cdf(margin/SIGMA);
+  const win=prob>=.5?`${h} ${pct(prob)}`:`${a} ${pct(1-prob)}`;
+  let spread='No line posted',ou='No line posted';
+  if(o&&typeof o.spread==='number'){
+    const cover=cdf((margin+o.spread)/SIGMA); // o.spread is the home team's line
+    const line=n=>n>0?'+'+n:n;
+    spread=cover>=.5?`${h} ${line(o.spread)} (${pct(cover)})`:`${a} ${line(-o.spread)} (${pct(1-cover)})`;
+  }
+  if(o?.overUnder){
+    const over=cdf((total-o.overUnder)/SIGMA);
+    ou=`${over>=.5?'Over':'Under'} ${o.overUnder} (${pct(Math.max(over,1-over))})`;
+  }
+  html+=`<dl><dt>Winner</dt><dd>${win}</dd><dt>Spread</dt><dd>${spread}</dd><dt>Total</dt><dd>${ou}</dd><dt>Projected</dt><dd>${a} ${((total-margin)/2).toFixed(0)}, ${h} ${((total+margin)/2).toFixed(0)}</dd></dl>`;
+  html+=simFootball(margin,total,h,a);
+  if(notes.length)html+=`<p>Check before betting (not in the math): ${notes.map(esc).join('; ')}</p>`;
+
+  let props='';
+  if(NFL)for(const [team,g] of [[A,as.g],[H,hs.g]])for(const cat of team.leaders||[]){
+    const l=cat.leaders?.[0];
+    if(!l||!/Yards|Leader/.test(cat.name)||!/passing|rushing|receiving/i.test(cat.name))continue;
+    const avg=l.value/g;
+    props+=`<div class="prop"><span>${esc(l.athlete.displayName)}<br><small>${esc(cat.displayName)}: ${avg.toFixed(1)} per team game</small></span><input type="number" inputmode="decimal" placeholder="Line" aria-label="Prop line" oninput="lean(this,${avg})"><b></b></div>`;
+  }
+  if(props)html+=`<details><summary>Player yardage props</summary><p><small>Type your sportsbook’s line. Averages run low for players who missed games.</small></p>${props}</details>`;
+  return html+'</article>';
+}
+
+function lean(el,avg){
+  const v=parseFloat(el.value),out=el.nextElementSibling;
+  out.textContent=isNaN(v)?'':Math.abs(avg-v)<v*.1?'Pass':avg>v?'Over':'Under';
+}
+load();
+</script>
+</body>
+</html>
