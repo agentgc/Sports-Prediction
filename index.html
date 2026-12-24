@@ -16,6 +16,17 @@ select{background:var(--card);color:var(--ink);border:1px solid var(--gold);padd
 input{width:80px;background:var(--bg);color:var(--ink);border:1px solid var(--gold);padding:6px;font:inherit}
 button{background:var(--gold);color:#000;border:0;padding:8px 14px;font:700 14px system-ui}
 a{color:var(--gold)}small{color:var(--dim)}
+.props{margin-top:10px}.props .controls{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.props .controls input{width:auto;flex:1;min-width:140px}
+.player{border-top:1px solid #3a3423;padding:10px 0}.player h4{margin:0 0 2px;font-size:16px}
+.tag{display:inline-block;border:1px solid var(--gold);border-radius:10px;padding:0 7px;font-size:12px;color:var(--gold);margin-left:6px}
+.tag.warn{border-color:#e05c3c;color:#ff9a7a}
+.market{margin:8px 0}.market .q{display:flex;justify-content:space-between;gap:10px}
+.yes{color:#7dd87d;font-weight:700;white-space:nowrap}.no{color:#ff9a7a;font-weight:700;white-space:nowrap}
+.bar{height:7px;background:#5a2d20;border-radius:4px;overflow:hidden;margin:4px 0}
+.bar i{display:block;height:100%;background:#4caf50}
+.ladder{color:var(--dim);font-size:13px}.market input{width:76px;padding:3px 6px}
+details{margin:10px 0}summary{cursor:pointer;color:var(--gold);font-weight:700}
 </style>
 </head>
 <body>
@@ -30,7 +41,8 @@ a{color:var(--gold)}small{color:var(--dim)}
 <h3>Latest news</h3><ul id="news"></ul>
 <p><small>Estimates from a simple model, not guarantees. It hasn’t been tested against past results. Only bet what you can afford to lose. Gambling help: 1-800-GAMBLER.</small></p>
 <script>
-let API,STANDINGS,NFL,SIGMA,HFA,run=0;
+let API,STANDINGS,NFL,SIGMA,HFA,CURPATH,run=0;
+const GAMES={};
 const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(r.status);return r.json()};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function cdf(z){const t=1/(1+.2316419*Math.abs(z));const p=.3989423*Math.exp(-z*z/2)*t*(.3193815+t*(-.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));return z>0?1-p:p}
@@ -76,7 +88,7 @@ function simSoccer(xh,xa,h,a){
 }
 
 async function load(){
-  const id=++run,path=sport.value,type=path.split('/')[0];
+  const id=++run,path=sport.value,type=path.split('/')[0];CURPATH=path;
   games.innerHTML=news.innerHTML='';
   if(path==='boxing'){boxing();return}
   status.textContent='Loading games…';
@@ -185,20 +197,229 @@ async function card(ev,stats){
   html+=simFootball(margin,total,h,a);
   if(notes.length)html+=`<p>Check before betting (not in the math): ${notes.map(esc).join('; ')}</p>`;
 
-  let props='';
-  if(NFL)for(const [team,g] of [[A,as.g],[H,hs.g]])for(const cat of team.leaders||[]){
-    const l=cat.leaders?.[0];
-    if(!l||!/Yards|Leader/.test(cat.name)||!/passing|rushing|receiving/i.test(cat.name))continue;
-    const avg=l.value/g;
-    props+=`<div class="prop"><span>${esc(l.athlete.displayName)}<br><small>${esc(cat.displayName)}: ${avg.toFixed(1)} per team game</small></span><input type="number" inputmode="decimal" placeholder="Line" aria-label="Prop line" oninput="lean(this,${avg})"><b></b></div>`;
-  }
-  if(props)html+=`<details><summary>Player yardage props</summary><p><small>Type your sportsbook’s line. Averages run low for players who missed games.</small></p>${props}</details>`;
+  GAMES[ev.id]={path:CURPATH,league:CURPATH.split('/')[1],margin,total,neutral:!!c.neutralSite,
+    home:{id:H.team.id,abbr:h,name:H.team.displayName,pf:hs.pf,pa:hs.pa},
+    away:{id:A.team.id,abbr:a,name:A.team.displayName,pf:as.pf,pa:as.pa},
+    spread:o?.spread,overUnder:o?.overUnder};
+  html+=`<details><summary>Player props — all players</summary><div class="props" id="props-${ev.id}">
+    <p><small>Every active player on both rosters, Polymarket-style: a market question with Yes/No percentages for each stat they actually record. Projections use season and last-5 game logs (per game the player played), opponent defense, game script from the spread/total, home/away splits, and injury status.</small></p>
+    <button onclick="loadProps('${ev.id}')">Load all player props</button></div></details>`;
   return html+'</article>';
 }
 
-function lean(el,avg){
-  const v=parseFloat(el.value),out=el.nextElementSibling;
-  out.textContent=isNaN(v)?'':Math.abs(avg-v)<v*.1?'Pass':avg>v?'Over':'Under';
+// ---- All-players prop markets (Polymarket-style) ----
+const PROPS={};
+const MARKET_DEFS=[
+ ['passingYards','passing yards','Passing','yards',25,40],
+ ['passingTouchdowns','passing TDs','Passing','count',1,.4],
+ ['completions','completions','Passing','count',5,5],
+ ['passingAttempts','pass attempts','Passing','count',5,8],
+ ['rushingYards','rushing yards','Rushing','yards',10,8],
+ ['rushingAttempts','rush attempts','Rushing','count',2,2],
+ ['receptions','receptions','Receiving','count',1,.8],
+ ['receivingTargets','targets','Receiving','count',1,1],
+ ['receivingYards','receiving yards','Receiving','yards',10,8],
+ ['totalTackles','total tackles','Defense','count',1,1],
+ ['sacks','sacks','Defense','count',1,.15],
+ ['passesDefended','passes defended','Defense','count',1,.2],
+ ['fieldGoalsMade','field goals made','Kicking','count',1,.4],
+ ['totalKickingPoints','kicking points','Kicking','count',1,1],
+ ['puntYards','punt yards','Kicking','yards',50,40],
+ ['kickReturnYards','kick return yards','Returns','yards',10,5],
+ ['puntReturnYards','punt return yards','Returns','yards',10,5]
+];
+const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
+const avg=a=>a.length?a.reduce((t,n)=>t+n,0)/a.length:0;
+function std(a){if(a.length<2)return 0;const m=avg(a);return Math.sqrt(avg(a.map(x=>(x-m)**2)))}
+function poisOver(lambda,line){ // P(X > line) for integer counts, line like 2.5
+  const k=Math.floor(line);let term=Math.exp(-lambda),sum=term;
+  for(let i=1;i<=k;i++){term*=lambda/i;sum+=term}
+  return clamp(1-sum,0,1);
+}
+function probOver(proj,sigma,kind,line){
+  if(kind==='count')return poisOver(Math.max(proj,.01),line);
+  return clamp(cdf((proj-line)/Math.max(sigma,1)),0,1);
+}
+function parseStat(name,value,out){
+  const v=String(value??'').trim();
+  if(v==='-'||v==='')return;
+  const pair=v.match(/^(\d+)-(\d+)$/);
+  if(pair&&name.includes('-')){const p=name.split('-');out[p[0]]=+pair[1];out[p[1]]=+pair[2];return}
+  const n=parseFloat(v.replace(/,/g,''));
+  if(!isNaN(n))out[name]=n;
+}
+function gameSeries(g){
+  const names=g.names||[],games=[];
+  for(const st of g.seasonTypes||[])for(const cat of st.categories||[])
+    for(const e of cat.events||[]){
+      const stats={};
+      (e.stats||[]).forEach((v,i)=>parseStat(names[i],v,stats));
+      const meta=(g.events||{})[e.eventId]||{};
+      games.push({date:meta.gameDate||'',atVs:meta.atVs||'',stats});
+    }
+  games.sort((a,b)=>a.date<b.date?-1:1);
+  return games;
+}
+function project(vals,games,isHome,group,ctx,opp,injury){
+  const n=vals.length,season=avg(vals),last5=avg(vals.slice(-5));
+  let base=n>=8?.55*season+.45*last5:n>=4?.65*season+.35*last5:season;
+  const home=vals.filter((_,i)=>games[i].atVs==='vs'),away=vals.filter((_,i)=>games[i].atVs==='@');
+  if(home.length>=3&&away.length>=3)base=.85*base+.15*(isHome?avg(home):avg(away));
+  const L=ctx.league==='nfl'?{pass:232,rush:116,pts:23,total:45}:{pass:235,rush:155,pts:28,total:52};
+  let oppF=1;
+  if(group==='Passing'||group==='Receiving')oppF=(opp.passAllowed||L.pass)/L.pass;
+  else if(group==='Rushing')oppF=(opp.rushAllowed||L.rush)/L.rush;
+  else if(group==='Touchdowns')oppF=(opp.ptsAllowed||L.pts)/L.pts;
+  else if(group==='Defense')oppF=(opp.yardsAllowed||(L.pass+L.rush))/(L.pass+L.rush);
+  oppF=Math.pow(clamp(oppF,.8,1.25),.7);
+  const teamMargin=isHome?ctx.margin:-ctx.margin;
+  const gameTotal=ctx.overUnder||ctx.total||L.total;
+  let script=1+(gameTotal-L.total)*.002;
+  if(group==='Passing'||group==='Receiving')script+=clamp(-teamMargin,-14,14)*.004;
+  if(group==='Rushing')script+=clamp(teamMargin,-14,14)*.005;
+  script=clamp(script,.88,1.12);
+  const injF=/doubtful/i.test(injury||'')?.65:/questionable/i.test(injury||'')?.88:1;
+  return {proj:base*oppF*script*injF,season,last5,oppF,script,injF};
+}
+async function pool(items,limit,fn,progress){
+  let i=0,done=0;
+  await Promise.all(Array.from({length:limit},async()=>{
+    while(i<items.length){const item=items[i++];await fn(item);progress&&progress(++done,items.length)}
+  }));
+}
+async function loadProps(evId){
+  const el=document.getElementById('props-'+evId),ctx=GAMES[evId];
+  if(!el||!ctx)return;
+  el.innerHTML='<p>Loading every active player and their game logs… <span class="pstat"></span></p>';
+  const stat=el.querySelector('.pstat');
+  const api='https://site.api.espn.com/apis/site/v2/sports/'+ctx.path+'/';
+  const teams=[ctx.away,ctx.home];
+  try{
+    const [summary,...rosters]=await Promise.all([
+      get(api+'summary?event='+evId).catch(()=>({})),
+      ...teams.map(t=>get(api+'teams/'+t.id+'/roster'))
+    ]);
+    const box={};
+    for(const t of summary.boxscore?.teams||[]){
+      const s=Object.fromEntries((t.statistics||[]).map(x=>[x.name,parseFloat(x.displayValue)]));
+      box[t.team.id]={passAllowed:s.passingYardsPerGameAllowed,rushAllowed:s.rushingYardsPerGameAllowed,
+        ptsAllowed:s.totalPointsPerGameAllowed,yardsAllowed:s.yardsPerGameAllowed};
+    }
+    const injuryMap={};
+    for(const t of summary.injuries||[])for(const i of t.injuries||[])
+      if(i.athlete?.id)injuryMap[i.athlete.id]=i.status;
+    const players=[],unavailable=[];
+    rosters.forEach((r,ti)=>{
+      for(const g of r.athletes||[])for(const a of g.items||[]){
+        const p={id:a.id,name:a.displayName,pos:a.position?.abbreviation||'',team:teams[ti],
+          isHome:ti===1,group:g.position,
+          injury:injuryMap[a.id]||a.injuries?.[0]?.status||''};
+        if(['offense','defense','specialTeam'].includes(g.position))players.push(p);
+        else unavailable.push(p);
+      }
+    });
+    await pool(players,14,async p=>{
+      try{
+        const g=await get('https://site.web.api.espn.com/apis/common/v3/sports/football/'+ctx.league+'/athletes/'+p.id+'/gamelog');
+        p.games=gameSeries(g);
+      }catch(e){p.games=[]}
+    },(done,total)=>{if(stat)stat.textContent=done+'/'+total+' players'});
+    for(const p of players){
+      const oppTeam=p.isHome?ctx.away:ctx.home;
+      const opp=box[oppTeam.id]||{ptsAllowed:oppTeam.pa};
+      p.markets=[];
+      const valsFor=statName=>p.games.map(g=>g.stats[statName]||0);
+      for(const [statName,label,group,kind,step,minProj] of MARKET_DEFS){
+        if(!p.games.some(g=>statName in g.stats))continue;
+        const vals=valsFor(statName);
+        const qbSacks=statName==='sacks'&&p.pos==='QB';
+        const r=project(vals,p.games,p.isHome,qbSacks?'Passing':group,ctx,opp,p.injury);
+        if(r.proj<minProj)continue;
+        const sigma=Math.max(std(vals)*.9,r.proj*.38,kind==='yards'?8:.5);
+        p.markets.push({statName,label:qbSacks?'times sacked':label,group:qbSacks?'Passing':group,kind,step,...r,sigma,games:p.games.length});
+      }
+      // Interceptions: thrown for QBs, caught for defenders
+      if(p.games.some(g=>'interceptions' in g.stats)){
+        const vals=valsFor('interceptions'),isQB=p.pos==='QB';
+        const r=project(vals,p.games,p.isHome,isQB?'Passing':'Defense',ctx,opp,p.injury);
+        if(r.proj>=.2)p.markets.push({statName:'interceptions',label:isQB?'interceptions thrown':'interceptions',
+          group:isQB?'Passing':'Defense',kind:'count',step:1,...r,sigma:Math.max(std(vals),.5),games:p.games.length});
+      }
+      // Anytime touchdown (rushing + receiving + return/defensive)
+      const tdVals=p.games.map(g=>(g.stats.rushingTouchdowns||0)+(g.stats.receivingTouchdowns||0)+
+        (g.stats.kickReturnTouchdowns||0)+(g.stats.puntReturnTouchdowns||0)+(g.stats.interceptionTouchdowns||0));
+      if(tdVals.some(v=>v>0)){
+        const r=project(tdVals,p.games,p.isHome,'Touchdowns',ctx,opp,p.injury);
+        if(r.proj>=.08)p.markets.push({statName:'anytimeTD',label:'anytime touchdown',group:'Touchdowns',
+          kind:'count',step:1,...r,sigma:Math.max(std(tdVals),.5),games:p.games.length});
+      }
+      p.markets.sort((a,b)=>b.proj/(b.step*4)-a.proj/(a.step*4));
+    }
+    PROPS[evId]={players,unavailable,ctx};
+    el.innerHTML=`<div class="controls">
+      <input type="search" placeholder="Search player or market…" aria-label="Search props" oninput="renderProps('${evId}')">
+      <select aria-label="Market type" onchange="renderProps('${evId}')">
+        <option value="">All markets</option><option>Passing</option><option>Rushing</option>
+        <option>Receiving</option><option>Touchdowns</option><option>Defense</option>
+        <option>Kicking</option><option>Returns</option></select>
+      <select aria-label="Team" onchange="renderProps('${evId}')">
+        <option value="">Both teams</option><option>${esc(ctx.away.abbr)}</option><option>${esc(ctx.home.abbr)}</option></select>
+      </div><div class="plist"></div>
+      <p><small>Yes % is the model’s chance of going over the line shown. Type your own line in any market to re-price it. Projections blend season and last-5 per-game stats with opponent defense, spread/total game script, home/away splits, and injury status — estimates, not guarantees.</small></p>`;
+    renderProps(evId);
+  }catch(e){
+    el.innerHTML='<p>Couldn’t load player props ('+esc(e.message)+'). <button onclick="loadProps(\''+evId+'\')">Try again</button></p>';
+  }
+}
+function marketRow(p,m){
+  const line=m.kind==='count'&&m.proj<2?.5:Math.max(m.step/2,Math.round(m.proj/m.step)*m.step-.5);
+  const yes=probOver(m.proj,m.sigma,m.kind,line);
+  const ladder=[-2,-1,1,2].map(k=>line+k*m.step).filter(x=>x>0)
+    .map(x=>x+'+ '+pct(probOver(m.proj,m.sigma,m.kind,x))).join(' · ');
+  return `<div class="market">
+    <div class="q"><span>${m.statName==='anytimeTD'?esc(p.name)+' anytime touchdown?':esc(p.name)+' over <b class="line">'+line+'</b> '+esc(m.label)+'?'}</span>
+    <span><span class="yes">Yes ${pct(yes)}</span> <span class="no">No ${pct(1-yes)}</span></span></div>
+    <div class="bar"><i style="width:${Math.round(yes*100)}%"></i></div>
+    <small>Projection ${m.proj.toFixed(1)} · season ${m.season.toFixed(1)}/game · last 5 ${m.last5.toFixed(1)}/game · ${m.games} games
+    ${ladder?'· '+ladder:''}</small>
+    <div><small>Your line:</small> <input type="number" inputmode="decimal" step="0.5" placeholder="${line}"
+      aria-label="Your line for ${esc(p.name)} ${esc(m.label)}"
+      data-proj="${m.proj}" data-sigma="${m.sigma}" data-kind="${m.kind}" oninput="reprice(this)"></div>
+  </div>`;
+}
+function reprice(input){
+  const row=input.closest('.market'),line=parseFloat(input.value);
+  if(isNaN(line))return;
+  const yes=probOver(+input.dataset.proj,+input.dataset.sigma,input.dataset.kind,line);
+  row.querySelector('.line').textContent=line;
+  row.querySelector('.yes').textContent='Yes '+pct(yes);
+  row.querySelector('.no').textContent='No '+pct(1-yes);
+  row.querySelector('.bar i').style.width=Math.round(yes*100)+'%';
+}
+function renderProps(evId){
+  const el=document.getElementById('props-'+evId),data=PROPS[evId];
+  if(!el||!data)return;
+  const [search,groupSel,teamSel]=el.querySelectorAll('.controls input,.controls select');
+  const q=(search.value||'').toLowerCase(),group=groupSel.value,team=teamSel.value;
+  const posOrder={QB:0,RB:1,FB:1,WR:2,TE:3};
+  const players=data.players
+    .map(p=>({...p,markets:p.markets.filter(m=>(!group||m.group===group)&&
+      (!q||p.name.toLowerCase().includes(q)||m.label.includes(q)))}))
+    .filter(p=>(!team||p.team.abbr===team)&&(p.markets.length||(!q&&!group)))
+    .sort((a,b)=>((posOrder[a.pos]??4)-(posOrder[b.pos]??4))||
+      ((b.markets[0]?.proj||0)-(a.markets[0]?.proj||0)));
+  const withMarkets=players.filter(p=>p.markets.length);
+  const noMarkets=players.filter(p=>!p.markets.length);
+  let html=withMarkets.map(p=>`<div class="player">
+    <h4>${esc(p.name)} <small>${esc(p.pos)} · ${esc(p.team.abbr)}</small>${
+      p.injury?`<span class="tag warn">${esc(p.injury)}</span>`:''}</h4>
+    ${p.markets.map(m=>marketRow(p,m)).join('')}</div>`).join('');
+  if(!html)html='<p>No markets match that filter.</p>';
+  if(noMarkets.length&&!q&&!group)html+=`<details><summary>Active players with no prop markets (${noMarkets.length})</summary>
+    <p><small>${noMarkets.map(p=>esc(p.name)+' ('+esc(p.pos)+', '+esc(p.team.abbr)+')').join(' · ')}</small></p></details>`;
+  if(data.unavailable.length&&!q&&!group&&!team)html+=`<details><summary>Unavailable / practice squad (${data.unavailable.length})</summary>
+    <p><small>${data.unavailable.map(p=>esc(p.name)+' ('+esc(p.pos)+', '+esc(p.team.abbr)+(p.injury?', '+esc(p.injury):'')+')').join(' · ')}</small></p></details>`;
+  el.querySelector('.plist').innerHTML=html;
 }
 load();
 </script>
