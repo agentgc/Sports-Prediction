@@ -204,11 +204,38 @@ async function card(ev,stats){
       notes.push(`${t.team.abbreviation} QB ${i.athlete.displayName}: ${i.status}`);
     }
   }catch(e){notes.push('Injury report didn’t load')}
+  let adjNote='';
   if(NBA)try{
     const s=await get(API+'summary?event='+ev.id);
-    for(const t of s.injuries||[])for(const i of t.injuries||[])
-      if(/out|day-to-day|questionable|doubtful/i.test(i.status))
-        notes.push(`${t.team.abbreviation} ${i.athlete.displayName}: ${i.status}`);
+    const docks={},jobs=[];
+    for(const t of s.injuries||[])for(const i of t.injuries||[]){
+      if(!/out|day-to-day|questionable|doubtful/i.test(i.status))continue;
+      notes.push(`${t.team.abbreviation} ${i.athlete.displayName}: ${i.status}`);
+      if(i.athlete?.id)jobs.push({abbr:t.team.abbreviation,id:i.athlete.id,name:i.athlete.displayName,status:i.status});
+    }
+    // Star-out adjustment: dock each team for missing production above a
+    // replacement scorer (~9 ppg), scaled by how likely the player sits.
+    await pool(jobs.slice(0,14),7,async j=>{
+      try{
+        const g=await get('https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/'+j.id+'/gamelog');
+        const games=gameSeries(g,true);
+        if(games.length<3)return;
+        const ppg=avg(games.map(x=>x.stats.points||0));
+        const mpg=avg(games.map(x=>x.stats.minutes||0));
+        if(mpg<16)return;
+        const f=/^out$/i.test(j.status)?.55:/doubtful/i.test(j.status)?.4:.25;
+        const dock=Math.max(0,ppg-9)*f;
+        if(dock<.4)return;
+        (docks[j.abbr]??={pts:0,parts:[]}).pts+=dock;
+        docks[j.abbr].parts.push(`${j.abbr} ${j.name} (${j.status}, ${ppg.toFixed(1)} ppg) −${dock.toFixed(1)}`);
+      }catch(e){}
+    });
+    const hd=Math.min(docks[h]?.pts||0,10),ad=Math.min(docks[a]?.pts||0,10);
+    if(hd||ad){
+      margin+=ad-hd;
+      total-=(hd+ad)*.7;
+      adjNote='Star-out adjustment in the math: '+[docks[a],docks[h]].filter(Boolean).flatMap(d=>d.parts).join('; ')+'.';
+    }
   }catch(e){notes.push('Injury report didn’t load')}
 
   const o=c.odds?.[0];
@@ -226,7 +253,8 @@ async function card(ev,stats){
   }
   html+=`<dl><dt>Winner</dt><dd>${win}</dd><dt>Spread</dt><dd>${spread}</dd><dt>Total</dt><dd>${ou}</dd><dt>Projected</dt><dd>${a} ${((total-margin)/2).toFixed(0)}, ${h} ${((total+margin)/2).toFixed(0)}</dd></dl>`;
   html+=NBA?simFootball(margin,total,h,a,5,15):simFootball(margin,total,h,a);
-  if(notes.length)html+=`<p>Check before betting (not in the math): ${notes.map(esc).join('; ')}</p>`;
+  if(adjNote)html+=`<p>${esc(adjNote)}</p>`;
+  if(notes.length)html+=`<p>${NBA?'Injury list':'Check before betting (not in the math)'}: ${notes.map(esc).join('; ')}</p>`;
 
   GAMES[ev.id]={path:CURPATH,league:CURPATH.split('/')[1],sport:NBA?'nba':'football',leaguePts:LEAGUEPTS,margin,total,neutral:!!c.neutralSite,
     home:{id:H.team.id,abbr:h,name:H.team.displayName,pf:hs.pf,pa:hs.pa},
