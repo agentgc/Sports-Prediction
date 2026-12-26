@@ -1,39 +1,33 @@
 # Backtest
 
-Each game is predicted using only results from before that day. One advantage it has over real life: it knows who actually played, where the live site only has the injury report.
+Every game is predicted using only earlier results. The replay runs the same `js/model.js` the site uses.
 
-## NBA totals fix
-Fitted on 2020-21 to 2024-25. Tested on 1,463 later games.
+It has two advantages over real life: it knows which scorers and quarterbacks played, and it has actual weather instead of a forecast.
 
-| Rule | Average error in total | Typical miss, total | Typical miss, margin |
-|---|---|---|---|
-| Old rule, rebuilt | 9.8 too low | 17.8 | 12.3 |
-| Half dock on totals | 4.3 too low | 15.7 | 12.3 |
-| No adjustment | 1.3 too high | 15.1 | 11.5 |
-| **New rule** | 0.9 too high | 15.1 | 11.2 |
+## v2 against v2.1, on seasons the new factors were not fitted on
+Typical miss in points. Lower is better.
 
-The new rule fixes the bias. For totals it is no better than ignoring injuries. It does help the margin a little.
+| | v2 margin | v2.1 margin | v2 total | v2.1 total | Sportsbook margin / total |
+|---|---|---|---|---|---|
+| NFL (1,047 games) | 9.82 | 9.78 | 10.65 | 10.41 | 9.41 / 10.14 |
+| NBA (2,623) | 11.18 | 11.13 | 14.96 | 14.96 | 11.15 / 14.48 on the 1,365 with lines |
 
-**Unproven:** no NBA test against sportsbook totals yet. The daily job collects closing lines and adds that test once it has enough.
+On those 1,365 NBA games, v2.1 misses by 11.29 and 15.14.
 
-## Against closing lines
+## Against closing lines, v2.1
 | | Spreads | Totals | Winners: model / sportsbook |
 |---|---|---|---|
-| NFL 2015-2026 | 1,219-1,200 (50.4%) | 1,197-1,260 (48.7%) | 64.1% / 67.4% |
-| College 2022-2026 | 1,165-1,129 (50.8%) | 1,134-1,168 (49.3%) | 69.9% / 71.3% |
+| NFL 2015-2026 | 1,235-1,184 (51.1%) | 1,258-1,199 (51.2%) | 64.0% / 67.4% |
+| NBA 2025-26 and 2026-27 | 704-661 (51.6%) | 648-717 (47.5%) | 67.0% / 67.0% |
+| College 2022-2026 (2,303 with lines) | 1,161-1,134 (50.6%) | 1,134-1,169 (49.2%) | 70.0% / 71.3% |
 
-Break-even at -110 is 52.4%. NFL spreads with a gap of 6 or more went 81-58, but that is one of many slices, the likely range starts at 50%, and the same slice in college went 84-79. Don't bet on it.
+Break-even at -110 is 52.4%. **Nothing here clears it.** The NBA rows are new: v2 had never been tested against NBA lines.
 
-## NBA points props
-48,837 checks on the 1,463 later games. The spread of outcomes was adjusted once after looking at these games, so this is slightly flattering.
+## Slices that look good, and why not to trust them yet
+- NFL totals with a gap of 6 or more: 113-78 (59%). In the newer seasons alone, 46-32.
+- Under in recorded rain or snow: 97-50. Under at 15+ mph wind: 126-90.
 
-| Model said | Happened |
-|---|---|
-| 25% | 24% |
-| 45% | 43% |
-| 55% | 53% |
-| 65% | 66% |
-| 75% | 75% |
-| 85% | 86% |
+All of these use the weather that actually happened. A bettor only has a forecast, and these are a few slices picked out of many. The Record page will show whether it holds with real forecasts.
 
-The percentages match real scoring at fixed marks of 9.5 to 29.5 points. They have **not** been tested against real prop lines.
+## Older v2 tests
+The NBA totals fix and the points props checks are unchanged and still shown on the Record page.
