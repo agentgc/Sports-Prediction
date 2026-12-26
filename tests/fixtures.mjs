@@ -1,0 +1,17 @@
+// Small ESPN-shaped payloads. Field names and nesting were copied from live
+// responses on 2026-12-26; the values for upcoming games are made up.
+const T = { 24: ['SA', 'San Antonio Spurs'], 18: ['NY', 'New York Knicks'], 7: ['DEN', 'Denver Nuggets'], 9: ['GS', 'Golden State Warriors'], 1: ['ATL', 'Atlanta Hawks'], 30: ['CHA', 'Charlotte Hornets'] };
+const N = { 11: ['IND', 'Indianapolis Colts'], 4: ['CIN', 'Cincinnati Bengals'], 16: ['MIN', 'Minnesota Vikings'], 28: ['WSH', 'Washington Commanders'] };
+export function odds({ sp, tot, hml, aml }) {
+  const s = (x) => (x > 0 ? '+' : '') + x;
+  return [{ provider: { id: '100', name: 'DraftKings', priority: 1 }, details: '', overUnder: tot, spread: sp, homeTeamOdds: { favorite: sp < 0 }, awayTeamOdds: { favorite: sp > 0 },
+    moneyline: { home: { close: { odds: s(hml) } }, away: { close: { odds: s(aml) } } }, pointSpread: { home: { close: { line: s(sp), odds: '-108' } }, away: { close: { line: s(-sp), odds: '-111' } } }, total: { over: { close: { line: 'o' + tot, odds: '-115' } }, under: { close: { line: 'u' + tot, odds: '-104' } } } }];
+}
+export function event({ id, date, h, a, line, state = 'pre', hs = '0', as = '0', nfl, name, leaders = [] }) {
+  const M = nfl ? N : T, tm = (i, ha, sc) => ({ id: String(i), homeAway: ha, team: { id: String(i), abbreviation: M[i][0], displayName: M[i][1], logo: `https://a.espncdn.com/i/teamlogos/${nfl ? 'nfl' : 'nba'}/500/scoreboard/${M[i][0].toLowerCase()}.png` }, score: String(sc), records: [{ name: 'overall', type: 'total', summary: nfl ? '4-10' : '15-16' }], leaders: ha === 'home' ? leaders : [] });
+  return { id, date, name: name || '', season: { year: 2027, type: 2 }, competitions: [{ id, date, neutralSite: false, competitors: [tm(h, 'home', hs), tm(a, 'away', as)], notes: [], status: { type: { name: state === 'post' ? 'STATUS_FINAL' : state === 'in' ? 'STATUS_IN_PROGRESS' : 'STATUS_SCHEDULED', state, completed: state === 'post', shortDetail: state === 'post' ? 'Final' : state === 'in' ? 'Q3 4:12' : '12/26 - 7:00 PM EST' } }, ...(line ? { odds: odds(line) } : {}) }] };
+}
+export const injury = (team, id, name, status, pos = 'F', back = null) => ({ id: String(team), injuries: [{ id: '1', status, date: '2026-12-19T21:43Z', athlete: { displayName: name, links: [{ href: `https://www.espn.com/nba/player/_/id/${id}/x` }], position: { abbreviation: pos } }, details: { returnDate: back } }] });
+export const box = (teams) => ({ boxscore: { players: teams.map(([team, rows]) => ({ team: { id: String(team) }, statistics: [{ keys: ['minutes', 'points', 'fieldGoalsMade-fieldGoalsAttempted'], athletes: rows.map(([id, name, min, pts]) => ({ athlete: { id: String(id), displayName: name }, didNotPlay: min == null, stats: min == null ? [] : [String(min), String(pts), '1-2'] })) }] })) } });
+export const coreOdds = { details: 'SA -4.5', overUnder: 211.5, spread: 4.5, homeTeamOdds: { moneyLine: 155, open: { pointSpread: { american: '-1.5' } }, close: { pointSpread: { american: '+4.5' } } }, open: { total: { american: '229.5' } }, close: { total: { american: '211.5' } } };
+export const prop = (id, v, type = 'Total Points') => ({ athlete: { $ref: `http://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/seasons/2027/athletes/${id}?lang=en` }, type: { id: '1', name: type }, odds: { american: { value: '-130' }, total: { value: String(v) } }, current: { target: { value: v } } });
