@@ -57,3 +57,7 @@ ul{margin:6px 0 0;padding-left:1.15em}li{margin:4px 0}
 footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);font-size:.82rem;color:var(--dim)}footer p+p{margin-top:8px}
 @media (prefers-reduced-motion:reduce){.sk{animation:none}}
 .game>.sub{margin-top:10px}
+
+.led th[scope=row]{color:var(--ink);font-weight:600;min-width:8em}.led small{display:block;color:var(--dim);font-weight:400;font-size:.82rem}.led td{white-space:nowrap}.led .more td{border-top:0;padding-top:0;white-space:normal;color:var(--dim);font-size:.82rem}.led .more ul{margin:0}.led .more li{margin:2px 0}
+.led .sum th,.led .sum td{border-top:2px solid var(--dim);font-weight:800}
+.tag.un{color:var(--gold)}td .tag+small{display:block;color:var(--dim);font-size:.82rem}
