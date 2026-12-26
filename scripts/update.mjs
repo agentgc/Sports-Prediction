@@ -1,0 +1,96 @@
+// Daily job (GitHub Action). Reads ESPN's public feeds, no keys.
+//  1. add finished games to data/<league>.json
+//  2. publish picks for games starting in the next 30 hours; once a game has
+//     started its pick is frozen and never edited again
+//  3. grade finished games and store ESPN's closing line next to the pick
+// Every change is a git commit, so the public record can be audited.
+// Run:  node scripts/update.mjs [--dry]
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, makePicks, pointsProp } from '../js/model.js';
+import * as espn from '../js/espn.js';
+import { availability, extraMissing } from '../js/inputs.js';
+
+const DATA = process.env.WOLF_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), '../data');
+const DRY = process.argv.includes('--dry'), DAY = 86400000, NOW = process.env.WOLF_NOW ? Date.parse(process.env.WOLF_NOW) : Date.now();
+const read = (f, d) => { const p = path.join(DATA, f); return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : d; };
+const write = (f, o) => { if (!DRY) fs.writeFileSync(path.join(DATA, f), JSON.stringify(o)); };
+const warn = (...a) => { console.warn('WARN', ...a); problems++; }; let problems = 0;
+const r1 = (x) => Math.round(x * 10) / 10, r3 = (x) => Math.round(x * 1000) / 1000;
+
+async function pool(items, n, fn) { const q = [...items]; await Promise.all(Array.from({ length: n }, async () => { while (q.length) await fn(q.shift()); })); }
+
+// ESPN season year: NBA 2026-27 is 2027, football 2026 is 2026.
+const seasonOf = (l, ms) => { const d = new Date(ms), y = d.getUTCFullYear(), m = d.getUTCMonth(); return l === 'nba' ? (m >= 8 ? y + 1 : y) : m >= 6 ? y : y - 1; };
+
+async function ingest(l) {
+  let st = read(l + '.json', null);
+  if (!st || st.season !== seasonOf(l, NOW)) st = { league: l, season: seasonOf(l, NOW), source: 'ESPN public feeds', through: Math.round((l === 'nba' ? Date.UTC(seasonOf(l, NOW) - 1, 9, 15) : Date.UTC(seasonOf(l, NOW), 7, 20)) / 60000), games: [], ...(l === 'nba' ? { box: [], names: {} } : l === 'nfl' ? { qb: [] } : {}) };
+  const have = new Map(st.games.map((g, i) => [g[0], i])), finals = [];
+  // Re-read the last 3 days too, in case a result came in late.
+  for (let t = st.through * 60000 - 3 * DAY; t < NOW; t += 7 * DAY) {
+    const evs = await espn.scoreboard(l, espn.ymd(new Date(t)) + '-' + espn.ymd(new Date(Math.min(t + 6 * DAY, NOW))));
+    finals.push(...evs.filter((e) => e.done && !e.off && e.home.score != null && (e.type === 2 || e.type === 3)));
+  }
+  const fresh = [...new Map(finals.map((e) => [e.id, e])).values()].filter((e) => !have.has(e.id)), got = [];
+  await pool(fresh, 4, async (e) => {
+    let box = null, qb = null, ln = null;
+    try { if (l !== 'cfb') { const s = await espn.summary(l, e.id); if (l === 'nba') box = espn.parseBox(s, e.home.id, st.names); else qb = espn.parseQB(s, e.home.id); } } catch (x) { warn(l, 'box score', e.id, x.message); }
+    try { ln = await espn.closingOdds(l, e.id); } catch { /* many college games have no line */ }
+    got.push([[e.id, Math.round(e.ms / 60000), e.home.id, e.away.id, e.home.score, e.away.score, e.n, ln?.sp ?? null, ln?.tot ?? null], box, qb]);
+  });
+  got.sort((a, b) => a[0][1] - b[0][1]);
+  for (const [g, box, qb] of got) { st.games.push(g); st.box?.push(box); st.qb?.push(qb); }
+  // Fill in missing NBA closing lines a few at a time; this builds the NBA-vs-market test.
+  if (l === 'nba') await pool(st.games.filter((g) => g[7] == null && !g[9]).slice(-80), 4, async (g) => { try { const o = await espn.closingOdds(l, g[0]); g[7] = o.sp; g[8] = o.tot; if (o.sp == null) g[9] = 1; } catch (x) { if (x.status === 404) { g[7] = g[8] = null; g[9] = 1; } } });
+  if (got.length) st.through = Math.max(st.through, ...got.map((x) => x[0][1]));
+  st.updated = new Date(NOW).toISOString();
+  write(l + '.json', st); console.log(l, 'games', st.games.length, 'new', got.length);
+  return st;
+}
+
+async function publish(l, st, book) {
+  const cfg = LEAGUES[l], games = unpack(st), R = fitRatings(games, cfg, NOW);
+  let inj = [], injOK = true; try { inj = await espn.injuries(l); } catch (x) { injOK = false; warn(l, 'injuries', x.message); }
+  const evs = (await espn.scoreboard(l, espn.ymd(new Date(NOW - DAY)) + '-' + espn.ymd(new Date(NOW + 2 * DAY))));
+  let n = 0;
+  for (const e of evs) {
+    if (e.off || e.state !== 'pre' || e.ms <= NOW || e.ms > NOW + 30 * 3600000 || (e.type !== 2 && e.type !== 3)) continue;
+    const m = predict(l, games, R, { h: e.home.id, a: e.away.id, n: e.n, ms: e.ms }, availability(inj, e.ms), st.names);
+    if (!R.idx.has(e.home.id) || !R.idx.has(e.away.id)) continue;               // no history, no pick
+    const pk = makePicks(l, m, e.line), ph = pk.w.mkt;
+    const p = { id: e.id, l, ms: e.ms, h: e.home.abbr, a: e.away.abbr, v: MODEL_VERSION, ts: NOW,
+      model: { m: r1(m.margin), t: r1(m.total), p: r3(m.pHome) }, adj: { m: r1(m.adj.home.margin - m.adj.away.margin), t: r1(m.adj.home.total + m.adj.away.total) },
+      line: { sp: e.line?.sp ?? null, tot: e.line?.tot ?? null, ph: ph == null ? null : r3(ph) }, pick: { w: pk.w.side, s: pk.s?.side ?? null, t: pk.t?.side ?? null }, res: null };
+    if (!injOK) p.noInj = 1;
+    if (l === 'nba' && m.scorers) {
+      let L = {}; try { L = await espn.propLines(l, e.id); } catch { /* lines often appear only on game day */ }
+      p.props = m.scorers.flatMap((S) => { const av = availability(inj, e.ms); return S.filter((s) => L[s.id] != null && !av(s.id)).slice(0, 3).map((s) => { const q = pointsProp(s, extraMissing(S, s, av), L[s.id]); return { id: s.id, n: s.name, x: r1(q.proj), ln: L[s.id], p: r3(q.pOver), y: null }; }); });
+    }
+    const i = book.picks.findIndex((x) => x.id === e.id);
+    if (i < 0) book.picks.push(p); else if (book.picks[i].ms > NOW && !book.picks[i].res) book.picks[i] = p;
+    n++;
+  }
+  console.log(l, 'published', n);
+}
+
+function grade(states, book) {
+  let n = 0;
+  for (const p of book.picks) {
+    if (p.res || p.ms > NOW) continue;
+    const st = states[p.l], i = st?.games.findIndex((g) => g[0] === p.id) ?? -1; if (i < 0) continue;
+    const g = st.games[i]; p.res = { hs: g[4], as: g[5] }; p.close = { sp: g[7], tot: g[8] }; n++;
+    for (const q of p.props || []) for (const b of st.box?.[i] || []) { const k = b.indexOf(q.id); if (k >= 0) q.y = b[k + 1]; }
+  }
+  console.log('graded', n);
+}
+
+const book = read('picks.json', { picks: [] }), states = {};
+for (const l of ['nba', 'nfl', 'cfb']) { try { states[l] = await ingest(l); } catch (x) { warn(l, 'ingest', x.message); states[l] = read(l + '.json', null); } }
+grade(states, book);
+for (const l of ['nba', 'nfl', 'cfb']) if (states[l]) { try { await publish(l, states[l], book); } catch (x) { warn(l, 'publish', x.message); } }
+book.picks.sort((a, b) => a.ms - b.ms); book.updated = new Date(NOW).toISOString();
+write('picks.json', book);
+console.log('picks on file', book.picks.length, 'problems', problems);
+if (problems > 5) process.exitCode = 1;
