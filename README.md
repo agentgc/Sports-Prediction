@@ -2,19 +2,14 @@
 
 A static site. No build step, no keys, no server.
 
-## Put it online
-Keep your old site until this one checks out.
+## Update from v2 to v2.1
+1. Unzip. Upload everything inside the `wolf-picks` folder to your existing repository, replacing the old files.
+2. **Don't overwrite `data/picks.json` if the daily job has already saved picks.** That file is your public record. The one in this zip is empty.
+3. `.github` and `.nojekyll` are hidden and may be skipped. That's fine: neither changed.
+4. **Actions > Update picks and grades > Run workflow**.
+5. Go through `TEST-CHECKLIST.md`.
 
-1. Unzip, then upload everything inside the `wolf-picks` folder to a **new** GitHub repository.
-2. `.github` is a hidden folder and may be skipped. If so: **Add file > Create new file**, name it `.github/workflows/update.yml`, and paste in the text of `setup-update.yml`.
-3. **Settings > Pages**: deploy from your main branch, root folder.
-4. **Settings > Actions > General > Workflow permissions**: Read and write.
-5. **Actions > Update picks and grades > Run workflow**. This starts the public record.
-6. Go through `TEST-CHECKLIST.md`.
-
-Without steps 4 and 5 the picks still work, but the Record page stays empty.
-
-To use your own wolf, replace `img/wolf.svg`.
+New to the site? Also set **Settings > Pages** to your main branch, and **Settings > Actions > General > Workflow permissions** to Read and write.
 
 ## Files
 | File | What it does |
@@ -22,12 +17,18 @@ To use your own wolf, replace `img/wolf.svg`.
 | `js/model.js` | The model, limits, grading. Settings are at the top |
 | `js/espn.js` | Reads ESPN's feeds |
 | `js/inputs.js` | Injury list lookups |
+| `js/weather.js` | Stadium locations and Open-Meteo forecasts |
 | `js/app.js` | The pages |
 | `scripts/update.mjs` | Daily job: lock picks, grade results |
+| `scripts/nflverse.mjs` | NFL snap counts for the daily job |
 | `scripts/backtest.mjs` | Replays the season with the same model |
 | `data/` | Results, picks, backtest numbers |
+| `research/` | The scripts behind `docs/FACTORS.md`. The site doesn't use them |
 
 ## Data
-The site and the daily job read only ESPN's public feeds. They are undocumented and can change without notice.
+No keys anywhere.
+- **ESPN public feeds:** games, scores, injuries, lines. Undocumented, and can change without notice.
+- **Open-Meteo:** NFL forecasts. Its free service is for non-commercial use, so check its terms before you run ads or charge.
+- **nflverse:** NFL snap counts and rosters, downloaded by the daily job.
 
-One exception, used once: this season's starting results came from public copies (sportsdataverse for NBA and college, nflverse for the NFL), so the site works on day one. Past seasons from the same places were used for testing and are not included.
+This season's starting results came from public copies (sportsdataverse and nflverse). Past seasons were used for testing and are not included.

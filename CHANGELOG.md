@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.1.0 (December 26, 2026)
+
+**Added to the model** (each passed on seasons it was not fitted on, see `docs/FACTORS.md`)
+- NFL totals: wind, and rain or snow, from an Open-Meteo forecast at the stadium. Roofs count as calm and dry.
+- NFL margin: every regular who is out, not just the quarterback. Limit 3 points a team.
+- NFL injury odds, now measured: questionable 71% (quarterbacks 52%), doubtful 1%. Was 50% and 25%.
+- NBA margin: 1.7 points for the second night of a back-to-back.
+- NBA margin: traded scorers move from the old team to the new one. Limit 3 points.
+- College margin: 4.8 points when the main quarterback is listed out.
+
+**Tested and left out:** NFL and college rest, travel and altitude, coaching changes, NFL trades, cold, injured body part, college rushers and receivers.
+
+**Site**
+- "Why these numbers" is now a line-by-line ledger that adds up to the projection.
+- Every adjustment says Unproven until 100 live games are graded and the result is clear. It can also turn to Hurting.
+- Record page: whether each adjustment helps, and how often listed players really play.
+- "How it works" lists everything tested, including what failed.
+- Backtest table now includes NBA closing lines.
+
+**Data**
+- Two new sources: Open-Meteo (read by the browser and the daily job) and nflverse (daily job only). No keys.
+- New files: `data/nfl-snaps.json`, `data/factors.json`. `data/cfb.json` now stores quarterbacks.
+- If either source fails, that adjustment is skipped and the page says so.
+
 ## 2.0.0 (December 26, 2026)
 
 **Model**

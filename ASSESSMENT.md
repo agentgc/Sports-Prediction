@@ -1,34 +1,27 @@
-# Honest assessment
+# Honest assessment, v2.1
 
-**I did not have your site's code.** Nothing was attached, no GitHub account was linked, and a search did not find the public site. This is a full replacement built from your description. Notes about the old version are tests of the rule you described, not a review of its code.
+**It is a slightly better model. It is still not a proven money-maker.**
 
-## Actually broken
+## What got better
+- NFL totals improved the most: the typical miss fell from 10.65 to 10.41 points on newer seasons. Nearly all of that is weather.
+- NFL and NBA margins improved by about 0.05 points. That is real but tiny.
+- NFL injury odds were wrong and are now measured.
+- NBA trades were a real gap. v2 never docked the old team and ignored the player for his first five games on the new one.
 
-1. **The star-out dock cuts totals far too hard.** I rebuilt your rule (full scoring average, 10 point cap per team, applied to margin and total) and ran it on 1,463 NBA games. It put totals 9.8 points too low. You saw 8 to 13. Two causes:
-   - *Teammates replace the points.* Over five seasons, a missing scorer cost his team's margin about 12% of his average, and the total about 6%.
-   - *Double counting.* A star out for three weeks is already missing from his team's recent scores. Docking him again counts the absence twice.
-   On the margin, two injured teams cancel out. On the total they add up, so totals show it most. Half a dock is still too much: 4.3 points too low.
+## What did not
+- **No edge over the sportsbook.** Every league's overall record is below the 52.4% break-even. The sportsbook's numbers are still closer than ours for NFL, NBA and college.
+- **NBA totals are the weakest part:** 648-717 (47.5%) against real lines. None of the new factors help them.
+- Travel, altitude and coaching changes failed. So did NFL and college rest. They are left out.
 
-2. **The Christmas totals grade looks wrong.** Of the eight NFL and NBA games on December 25, seven finished **under** ESPN's closing total. A model leaning Under on 9 of 10 should have gone at least 5-3 on totals, not 3-5, whichever eight of the ten December 24-25 games were graded. Possible causes: over and under swapped, a different line used, or a different set of games. I can't tell which without the picks.
-   | Game | Closing total | Final |
-   |---|---|---|
-   | SA at NY | 211.5 | 184, under |
-   | MIA at BOS | 226.5 | 216, under |
-   | PHI at LAL | 218.5 | 230, **over** |
-   | OKC at MIN | 223.5 | 221, under |
-   | DEN at GS | 236.5 | 224, under |
-   | GB at CHI | 47.5 | 40, under |
-   | BUF at DEN | 53.5 | 44, under |
-   | LAR at SEA | 38.5 | 33, under |
+## Problems found in v2 itself
+- The commit messages say "market-anchored totals". The code does not anchor totals to the market. Lines are only used for comparison.
+- v2's own NBA scorer adjustment helps margins but does nothing measurable for totals. The NFL quarterback adjustment for totals also faded in newer seasons. Both were left as they were, since you asked for additions. They are fair candidates for removal.
 
-3. **Lines vanish after the game.** The finished Christmas game I checked had no line in ESPN's scoreboard feed. Anything graded afterwards needs the line saved beforehand. The new version saves it.
+## Weakest points
+1. **Forecast versus recorded weather.** Tested on one, runs on the other.
+2. **NBA day-to-day is still a guess at 50%.** The job now logs every listing, so this can be fixed with real numbers in a few weeks.
+3. **College quarterbacks depend on ESPN listing them.** That list has gaps, so many absences will be missed.
+4. **The live feeds were not reachable while building this.** See the checklist.
 
-4. **No proven edge, before or after this fix.** Against closing lines the new model is a coin flip: NFL totals 1,197-1,260 and spreads 1,219-1,200 since 2015. College is the same. The sportsbook also picks winners better (67.4% to 64.1% in the NFL). Scores and injuries alone do not beat a closing line.
-
-## Not evidence of anything
-
-5-3, 2-6 and 3-5 are eight games. A coin goes 2-6 or worse about one time in seven. The 9-of-10 Under lean and the size of the gap were the real warning, not the record.
-
-## Cosmetic
-
-Loading and error screens, phone layout, badge position and branding. Worth doing, but none of it changes a pick.
+## What would change my mind
+100 or more graded games per adjustment on the Record page. The one lead worth watching is NFL Unders in bad weather.
