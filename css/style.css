@@ -1,0 +1,59 @@
+:root{--bg:#0f1520;--card:#182130;--line:#2b374b;--ink:#eef2f7;--dim:#a3afc0;--gold:#e2ae45;--up:#6fcf97;--down:#f0857d;--r:12px;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0 auto;max-width:760px;padding:0 max(14px,env(safe-area-inset-left)) 32px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+h1,h2,h3,p{margin:0}
+h1{font-size:1.6rem;font-weight:800;letter-spacing:-.02em}
+h2{font-size:1.15rem;margin:26px 0 8px}
+h3{font-size:1rem}
+a{color:var(--gold)}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:14px 0 8px}
+.badge{display:block}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+.tabs a{padding:11px 12px;color:var(--dim);text-decoration:none;font-weight:600;border-bottom:3px solid transparent;white-space:nowrap}
+.tabs a[aria-current]{color:var(--ink);border-color:var(--gold)}
+.row{display:flex;gap:8px;overflow-x:auto;padding:12px 0 0;scrollbar-width:none}
+.chip{flex:none;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;color:var(--dim)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}
+.status{min-height:22px;margin:10px 0 0;font-size:.85rem;color:var(--dim)}
+.card{background:var(--card);border-radius:var(--r);padding:14px;margin-top:12px}
+.game{content-visibility:auto;contain-intrinsic-size:auto 330px}
+.msg{padding:22px 16px}.msg p+p{margin-top:6px;color:var(--dim)}
+.msg .chip{margin-top:12px;color:var(--ink)}
+.when{display:flex;justify-content:space-between;gap:10px;font-size:.85rem;color:var(--dim)}
+.team{display:grid;grid-template-columns:30px 1fr auto;gap:10px;align-items:center;margin-top:8px}
+.team b{font-weight:700}.team small{color:var(--dim);margin-left:6px}
+.score{font-size:1.25rem;font-weight:800;font-variant-numeric:tabular-nums}
+.score.est{font-weight:500;color:var(--dim)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.pk{margin-top:12px;font-size:.93rem}
+.pk th,.pk td{padding:8px 6px 8px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top}
+.pk th{font-weight:500;color:var(--dim);width:4.2em}
+.pk td:last-child{text-align:right;padding-right:0;white-space:nowrap}
+.pk strong{display:block}.pk small,.sub{color:var(--dim);font-size:.82rem}
+.tag{font-size:.82rem;color:var(--dim)}.tag.lean{color:var(--ink)}.tag.w{color:var(--up)}.tag.l{color:var(--down)}.tag.big{color:var(--gold)}
+details{border-top:1px solid var(--line)}
+summary{padding:11px 0;cursor:pointer;font-weight:600;font-size:.93rem;min-height:44px}
+details>div{padding-bottom:10px;font-size:.9rem}
+details p+p{margin-top:8px}
+ul{margin:6px 0 0;padding-left:1.15em}li{margin:4px 0}
+.prop{padding:10px 0;border-top:1px solid var(--line)}.prop:first-of-type{border-top:0;padding-top:0}
+.prop div:first-child{display:flex;justify-content:space-between;gap:12px}
+.note{color:var(--gold);font-size:.85rem;margin-top:8px}
+.wide{overflow-x:auto}
+.data{font-size:.88rem;margin-top:8px}.data th,.data td{padding:7px 12px 7px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top}.data th{color:var(--dim);font-weight:500}
+.rec{display:grid;grid-template-columns:5em 1fr auto;gap:4px 12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.rec:first-of-type{border-top:0}
+.rec .big{font-size:1.2rem;font-weight:800;font-variant-numeric:tabular-nums}
+.rng{position:relative;height:10px;background:var(--line);border-radius:5px;grid-column:1/-1}
+.rng i{position:absolute;top:0;bottom:0;background:#5f7898;border-radius:5px}
+.rng b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--gold)}
+.sk{height:16px;border-radius:6px;background:var(--line);margin-top:12px;animation:p 1.3s ease-in-out infinite alternate}
+@keyframes p{to{opacity:.45}}
+.prose p,.prose ul{max-width:64ch}.prose p+p{margin-top:10px}
+footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);font-size:.82rem;color:var(--dim)}footer p+p{margin-top:8px}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+.game>.sub{margin-top:10px}
