@@ -7,16 +7,16 @@ const CORE = 'https://sports.core.api.espn.com/v2/sports/';
 const PATH = { nba: 'basketball/nba', nfl: 'football/nfl', cfb: 'football/college-football' };
 const corePath = (l) => PATH[l].replace('/', '/leagues/');
 
-export async function getJSON(url, { tries = 3, timeout = 10000 } = {}) {
+export async function getJSON(url, { tries = 3, timeout = 10000, who = 'ESPN' } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
     try {
       const r = await fetch(url, { signal: ctl.signal });
       if (r.ok) return await r.json();
-      last = new Error('ESPN answered ' + r.status); last.status = r.status;
+      last = new Error(who + ' answered ' + r.status); last.status = r.status;
       if (r.status < 500 && r.status !== 429) break;           // 4xx will not fix itself
-    } catch (e) { last = e.name === 'AbortError' ? new Error('ESPN took too long to answer') : e; }
+    } catch (e) { last = e.name === 'AbortError' ? new Error(who + ' took too long to answer') : e; }
     finally { clearTimeout(t); }
     if (i < tries - 1) await new Promise((ok) => setTimeout(ok, 500 * 2 ** i));
   }
@@ -46,7 +46,7 @@ export function parseEvent(e) {
     leaders: (x.leaders || []).map((l) => ({ stat: l.name, title: l.displayName, value: l.leaders?.[0]?.value, text: l.leaders?.[0]?.displayValue, id: String(l.leaders?.[0]?.athlete?.id || ''), name: l.leaders?.[0]?.athlete?.displayName })).filter((l) => l.name),
   });
   return {
-    id: String(e.id), ms: Date.parse(e.date), n: c.neutralSite ? 1 : 0, type: e.season?.type ?? null,
+    id: String(e.id), ms: Date.parse(e.date), n: c.neutralSite ? 1 : 0, indoor: !!c.venue?.indoor, type: e.season?.type ?? null,
     state: st.state || 'pre', done: !!st.completed, status: st.shortDetail || st.description || '', off: /postponed|canceled|cancelled/i.test(st.name || st.description || ''),
     home: team(H), away: team(A), line: parseOdds(c.odds), note: c.notes?.[0]?.headline || '',
   };

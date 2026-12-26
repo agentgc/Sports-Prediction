@@ -2,27 +2,43 @@
 // The browser, the daily GitHub Action and the backtest all import THIS file,
 // so the numbers that get backtested are the numbers that get published.
 
-export const MODEL_VERSION = '2.0.0';
+export const MODEL_VERSION = '2.1.0';
 
 /* ------------------------------------------------------------------ config */
 // halfLife / ridge  how fast old games fade / how hard small samples shrink
 // marginShare       fraction of an absent scorer's average taken off his team's margin
 // totalShare        fraction taken off the game total (teammates absorb most of it)
 // capMargin/capTotal most that absences on ONE team may move the margin / total
-// qbMargin/qbTotal  NFL only: starting QB out
+// qbMargin/qbTotal  NFL and college: starting QB out
 // sdMargin/sdTotal  spread of real results around the prediction
 // gapSmall/gapBig   distance from the market below which a pick is a coin flip /
 //                   above which the model is probably missing something
+// v2.1 (each passed the rule in docs/FACTORS.md; fitted on the early seasons,
+// checked on later ones):
+// b2b               NBA: second night of a back-to-back
+// trade             NBA: share of a traded scorer's average that moves the margin
+// injMargin/capInj  NFL: a non-QB regular missing every snap / most per team
+// wx                NFL total: per mph of wind, and rain or snow. avgWind/avgWet are
+//                   the average game, already inside the ratings
 // Every number here was fitted on past seasons; see docs/BACKTEST.md.
 export const LEAGUES = {
-  nba: { name: 'NBA', halfLife: 45, ridge: 6, hfa: 2.2, marginShare: 0.12, totalShare: 0.06, capMargin: 6, capTotal: 3, keyPpg: 10, sdMargin: 14.3, sdTotal: 19, gapSmall: 2, gapBig: 8 },
-  nfl: { name: 'NFL', halfLife: 60, ridge: 4, hfa: 1.8, qbMargin: 5, qbTotal: 2, sdMargin: 13, sdTotal: 13.6, gapSmall: 1.5, gapBig: 6 },
-  cfb: { name: 'College', halfLife: 90, ridge: 2, hfa: 2.5, sdMargin: 16, sdTotal: 16.4, gapSmall: 2, gapBig: 9 },
+  nba: { name: 'NBA', halfLife: 45, ridge: 6, hfa: 2.2, marginShare: 0.12, totalShare: 0.06, capMargin: 6, capTotal: 3, keyPpg: 10, b2b: 1.7, trade: 0.08, capTrade: 3, sdMargin: 14.3, sdTotal: 19, gapSmall: 2, gapBig: 8 },
+  nfl: { name: 'NFL', halfLife: 60, ridge: 4, hfa: 1.8, qbMargin: 5, qbTotal: 2, injMargin: 0.54, capInj: 3, wx: { wind: -0.28, wet: -5.2, avgWind: 6.3, avgWet: 0.06, maxWind: 25 }, sdMargin: 13, sdTotal: 13.6, gapSmall: 1.5, gapBig: 6 },
+  cfb: { name: 'College', halfLife: 90, ridge: 2, hfa: 2.5, qbMargin: 4.8, qbTotal: 0, sdMargin: 16, sdTotal: 16.4, gapSmall: 2, gapBig: 9 },
 };
 
-// ESPN status -> assumed chance of playing. ASSUMPTION, not backtested: ESPN
-// does not publish past injury reports, so these cannot be checked historically.
-export const AVAILABILITY = { out: 0, 'injured reserve': 0, suspension: 0, doubtful: 0.25, questionable: 0.5, 'day-to-day': 0.5, probable: 0.9 };
+// Status -> chance of playing.
+// NFL: measured on 2015-2026 final injury reports against who really took a snap
+//      (docs/FACTORS.md). Quarterbacks listed questionable play less often.
+// NBA: still a GUESS. No past NBA injury reports were available to check it. The
+//      daily job now logs each listing and whether he played; see the Record page.
+const NONE = { out: 0, 'injured reserve': 0, suspension: 0, 'physically unable to perform': 0 };
+export const AVAILABILITY = {
+  nba: { ...NONE, doubtful: 0.25, questionable: 0.5, 'day-to-day': 0.5, probable: 0.9 },
+  nfl: { ...NONE, doubtful: 0.01, questionable: 0.71, 'day-to-day': 0.71, probable: 0.98 },
+  cfb: { ...NONE },                                  // quarterbacks listed out only; softer statuses were never tested
+  nflQB: { ...NONE, doubtful: 0.01, questionable: 0.52, 'day-to-day': 0.52, probable: 0.98 },
+};
 
 const DAY = 86400000;
 export const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -142,6 +158,76 @@ export function qbAdjust(qb, avail, cfg) {
   return { items: [{ name: qb.name + ' (QB)', status: a.status, share: qb.share }], margin: -cfg.qbMargin * k, total: -cfg.qbTotal * k };
 }
 
+/* ------------------------------------------------------- v2.1: other factors */
+// NFL regulars other than the quarterback. snaps is data/nfl-snaps.json. A
+// regular averaged 40%+ of the snaps over his last 8 appearances (2 minimum).
+export function regulars(games, snaps, team, asOf, cfg) {
+  if (!snaps?.games) return [];
+  const mine = games.filter((g) => g.ms < asOf && snaps.games[g.id] && (g.h === team || g.a === team)), P = new Map(); let sw = 0;
+  mine.forEach((g, gi) => {
+    const w = Math.pow(0.5, (asOf - g.ms) / DAY / cfg.halfLife), b = snaps.games[g.id][g.h === team ? 0 : 1]; sw += w;
+    for (let i = 0; i < b.length; i += 2) { let p = P.get(b[i]); if (!p) P.set(b[i], (p = { v: [], w: 0, last: 0 })); p.v.push(b[i + 1]); p.w += w; p.last = gi; }
+  });
+  const out = [];
+  for (const [id, p] of P) {
+    if (p.v.length < 2) continue;
+    const l = p.v.slice(-8), snap = l.reduce((x, y) => x + y, 0) / l.length / 100;
+    if (snap >= 0.4) out.push({ id, name: snaps.names?.[id] || 'Player ' + id, snap, share: p.w / sw, missed: mine.length - 1 - p.last, off: !!snaps.off?.[id] });
+  }
+  return out;
+}
+export function regularsAdjust(regs, avail, cfg) {
+  const items = []; let v = 0;
+  for (const r of regs) {
+    const a = avail(r.id, r.name);
+    if (!a && !r.off && r.missed >= 3) continue;      // long gone but not listed: don't guess
+    const d = r.snap * ((a ? a.p : r.off ? 0 : 1) - r.share); v += d;
+    if (Math.abs(d) >= 0.2) items.push({ name: r.name, status: a ? a.status : r.off ? 'Not on the active roster' : 'Back after missing games', share: r.share, d });
+  }
+  const m = cfg.injMargin * v;
+  return { items: items.sort((x, y) => Math.abs(y.d) - Math.abs(x.d)), margin: clamp(m, -cfg.capInj, cfg.capInj), capped: Math.abs(m) > cfg.capInj };
+}
+
+// wx: {indoor} or {wind mph, wet 0|1}; null when the forecast is unknown.
+export function weatherAdjust(wx, cfg) {
+  if (!wx || !cfg.wx) return null;
+  const c = cfg.wx, wind = wx.indoor ? 0 : Math.min(wx.wind, c.maxWind), wet = wx.indoor ? 0 : wx.wet;
+  return { wind: c.wind * (wind - c.avgWind), wet: c.wet * (wet - c.avgWet) };
+}
+
+// Did this team play last night? extra = [{h, a, ms}] scheduled games that may
+// not be in the results yet.
+export function backToBack(games, team, ms, extra = []) {
+  const near = (g) => (g.h === team || g.a === team) && g.ms < ms && ms - g.ms < 1.5 * DAY;
+  for (let i = games.length - 1; i >= 0 && ms - games[i].ms < 3 * DAY; i--) if (near(games[i])) return true;
+  return extra.some(near);
+}
+
+// Scorers who changed teams this season. The old team's rating still contains
+// him; the new team's does not, and keyScorers() ignores him until game 5.
+export function tradedScorers(games, teams, asOf, cfg, names = {}, avail = () => null) {
+  const P = new Map(), T = new Map(teams.map((t) => [t, []]));
+  for (const g of games) if (g.ms < asOf) {
+    if (g.box) for (const k of [0, 1]) for (let i = 0, t = k ? g.a : g.h; i < g.box[k].length; i += 2) {
+      let p = P.get(g.box[k][i]); if (!p) P.set(g.box[k][i], (p = { n: 0, pts: 0, last: null, by: {} }));
+      p.n++; p.pts += g.box[k][i + 1]; p.last = t; (p.by[t] ||= []).push(g.ms);
+    }
+    for (const t of [g.h, g.a]) T.get(t)?.push(g.ms);
+  }
+  const W = (ms) => Math.pow(0.5, (asOf - ms) / DAY / cfg.halfLife), sum = (a) => a.reduce((x, m) => x + W(m), 0);
+  return teams.map((t) => {
+    const items = []; let pts = 0; const sw = sum(T.get(t)) || 1;
+    for (const [id, p] of P) {
+      const own = p.by[t]; if (!own || p.n < 5 || Object.keys(p.by).length < 2) continue;
+      const ppg = p.pts / p.n, share = sum(own) / sw; if (ppg < cfg.keyPpg) continue;
+      const a = avail(id, names[id]), d = p.last !== t ? -ppg * share : own.length < 5 ? ppg * ((a ? a.p : 1) - share) : 0;
+      if (!d) continue; pts += d;
+      if (Math.abs(d) >= 1) items.push({ name: names[id] || 'Player ' + id, status: p.last !== t ? 'Now on another team' : 'Just arrived', ppg, share, pts: d });
+    }
+    return { items: items.sort((x, y) => Math.abs(y.pts) - Math.abs(x.pts)), margin: clamp(cfg.trade * pts, -cfg.capTrade, cfg.capTrade) };
+  });
+}
+
 /* -------------------------------------------------------------- prediction */
 export function Phi(z) {
   const x = Math.abs(z) / Math.SQRT2, t = 1 / (1 + 0.3275911 * x);
@@ -149,18 +235,37 @@ export function Phi(z) {
   return z >= 0 ? (1 + e) / 2 : (1 - e) / 2;
 }
 
-// game: {h, a, n, ms}. avail: injury lookup, see scorerAdjust.
-export function predict(league, games, ratings, game, avail, names) {
-  const cfg = LEAGUES[league], b = baseline(ratings, cfg, game.h, game.a, game.n);
-  let H = { items: [], margin: 0, total: 0 }, A = H, scorers = null;
+// game: {h, a, n, ms, wx?, extra?}. avail: injury lookup, see scorerAdjust.
+// env: {snaps} for the NFL. lines lists every adjustment on its own:
+// {key, side 'h'|'a'|null, margin (home minus away), total, items}. They add up
+// exactly to the difference between base and the final numbers.
+export function predict(league, games, ratings, game, avail, names, env = {}) {
+  const cfg = LEAGUES[league], b = baseline(ratings, cfg, game.h, game.a, game.n), lines = [];
+  const none = { items: [], margin: 0, total: 0 }; let H = none, A = none, scorers = null;
+  const add = (key, side, m, t, items = [], more = {}) => lines.push({ key, side, margin: side === 'a' ? -m : m, total: t, items, ...more });
   if (league === 'nba') {
     scorers = [keyScorers(games, game.h, game.ms, cfg, names), keyScorers(games, game.a, game.ms, cfg, names)];
     H = scorerAdjust(scorers[0], avail, cfg); A = scorerAdjust(scorers[1], avail, cfg);
+    add('scorers', 'a', A.margin, A.total, A.items, { capped: A.capped }); add('scorers', 'h', H.margin, H.total, H.items, { capped: H.capped });
+    const rest = [backToBack(games, game.a, game.ms, game.extra), backToBack(games, game.h, game.ms, game.extra)];
+    if (rest[0]) add('b2b', 'a', -cfg.b2b, 0); if (rest[1]) add('b2b', 'h', -cfg.b2b, 0);
+    const [th, ta] = tradedScorers(games, [game.h, game.a], game.ms, cfg, names, avail);
+    if (ta.margin) add('trade', 'a', ta.margin, 0, ta.items); if (th.margin) add('trade', 'h', th.margin, 0, th.items);
   } else if (league === 'nfl') {
     H = qbAdjust(mainQB(games, game.h, game.ms), avail, cfg); A = qbAdjust(mainQB(games, game.a, game.ms), avail, cfg);
+    add('qb', 'a', A.margin, A.total, A.items); add('qb', 'h', H.margin, H.total, H.items);
+    if (env.snaps) for (const [side, t] of [['a', game.a], ['h', game.h]]) {
+      const x = regularsAdjust(regulars(games, env.snaps, t, game.ms, cfg), avail, cfg); add('regulars', side, x.margin, 0, x.items, { capped: x.capped });
+    }
+    const w = weatherAdjust(game.wx, cfg);
+    if (w) { add('wind', null, 0, w.wind, [], { wx: game.wx }); add('wet', null, 0, w.wet, [], { wx: game.wx }); }
   }
-  const margin = b.margin + H.margin - A.margin, total = b.total + H.total + A.total;
-  return { margin, total, home: (total + margin) / 2, away: (total - margin) / 2, pHome: Phi(margin / cfg.sdMargin), base: b, adj: { home: H, away: A }, scorers, thin: Math.min(b.nHome, b.nAway) < 5 };
+  else if (league === 'cfb') {
+    H = qbAdjust(mainQB(games, game.h, game.ms), avail, cfg); A = qbAdjust(mainQB(games, game.a, game.ms), avail, cfg);
+    if (A.items.length) add('qb', 'a', A.margin, 0, A.items); if (H.items.length) add('qb', 'h', H.margin, 0, H.items);
+  }
+  const margin = lines.reduce((x, l) => x + l.margin, b.margin), total = lines.reduce((x, l) => x + l.total, b.total);
+  return { margin, total, home: (total + margin) / 2, away: (total - margin) / 2, pHome: Phi(margin / cfg.sdMargin), base: b, adj: { home: H, away: A }, lines, scorers, thin: Math.min(b.nHome, b.nAway) < 5 };
 }
 
 /* ------------------------------------------------------------------- picks */
@@ -230,4 +335,34 @@ export function summarize(picks) {
   out.cal = cal.map((b, i) => ({ lo: 0.5 + i / 10, hi: 0.6 + i / 10, n: b.n, said: b.n ? b.p / b.n : null, hit: b.n ? b.y / b.n : null }));
   out.avgTotGap = out.totGapN ? out.totGap / out.totGapN : null;
   return out;
+}
+
+/* ------------------------------------------- is each adjustment earning it? */
+// Live check, one row per adjustment: over graded games where it moved the
+// number, was the squared miss smaller with it than without it?
+// p.f = [[key, margin, total], ...] saved when the pick was locked.
+export const FACTOR_NAMES = { scorers: 'Scorers out or back', b2b: 'Back-to-back', trade: 'Traded scorers', qb: 'Starting quarterback', regulars: 'Other regulars out or back', wind: 'Wind', wet: 'Rain or snow' };
+export const NEED = 100;                             // graded games before a verdict
+export function gradeFactors(picks) {
+  const F = {};
+  for (const p of picks) {
+    if (!p.res || !p.f) continue;
+    const mar = p.res.hs - p.res.as, tot = p.res.hs + p.res.as, by = {};
+    for (const [k, m, t] of p.f) { const x = (by[k] ||= [0, 0]); x[0] += m; x[1] += t; }
+    for (const k in by) {
+      const [m, t] = by[k]; if (Math.abs(m) < 0.05 && Math.abs(t) < 0.05) continue;
+      const em = p.model.m - mar, et = p.model.t - tot;
+      (F[p.l + ':' + k] ||= []).push((em - m) ** 2 - em ** 2 + (et - t) ** 2 - et ** 2);
+    }
+  }
+  return Object.fromEntries(Object.entries(F).map(([k, d]) => {
+    const n = d.length, mean = d.reduce((x, y) => x + y, 0) / n, sd = Math.sqrt(d.reduce((x, y) => x + (y - mean) ** 2, 0) / Math.max(1, n - 1)), z = sd ? mean / (sd / Math.sqrt(n)) : 0;
+    return [k, { n, z, helped: d.filter((x) => x > 0).length, label: n < NEED ? 'Unproven' : z >= 1.645 ? 'Holding up' : z <= -1.645 ? 'Hurting' : 'Unproven' }];
+  }));
+}
+// Listed players: how often each status really played. p.inj = [[id, status, assumed, played 0|1|null], ...]
+export function gradeStatuses(picks) {
+  const S = {};
+  for (const p of picks) for (const [, st, a, y] of p.inj || []) if (y != null) { const s = (S[p.l + ':' + st] ||= { n: 0, y: 0, a: 0 }); s.n++; s.y += y; s.a += a; }
+  return Object.entries(S).map(([k, s]) => ({ league: k.split(':')[0], status: k.split(':')[1], n: s.n, played: s.y / s.n, assumed: s.a / s.n })).sort((x, y) => y.n - x.n);
 }

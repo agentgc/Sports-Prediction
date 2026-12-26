@@ -3,10 +3,11 @@
 import { AVAILABILITY, normName } from './model.js';
 
 // Returns avail(id, name) -> {p, status, since} or null if not on the report.
-export function availability(list, gameMs) {
-  const byId = new Map(), byName = new Map();
+// NFL chances of playing differ by position, so pass the league.
+export function availability(list, gameMs, league = 'nba') {
+  const byId = new Map(), byName = new Map(), tab = (i) => AVAILABILITY[league === 'nfl' && i.pos === 'QB' ? 'nflQB' : league] || AVAILABILITY.nba;
   for (const i of list) {
-    let p = AVAILABILITY[String(i.status).toLowerCase()]; if (p == null) continue;
+    let p = tab(i)[String(i.status).toLowerCase()]; if (p == null) continue;
     // "Out" today does not mean out next week: past the listed return date, call it 50/50.
     if (p === 0 && i.back && Date.parse(i.back) <= gameMs - 43200000) p = 0.5;
     const v = { p, status: i.status, since: i.since };
