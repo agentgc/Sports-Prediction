@@ -34,10 +34,13 @@ function availFor(g) {
 // v1's source was not available, so this is a reconstruction.
 function v1Dock(scorers) { return Math.min(10, scorers.slice(0, 3).reduce((s, p) => s + p.ppg, 0)); }
 
-export function test(league, states) {
+// opt.prep(state) -> {env, avail(game), wx(game)}: extra history that the site
+// repository does not carry (see research/replay.mjs). Without it, NFL games are
+// tested on ratings and quarterbacks only.
+export function test(league, states, opt = {}) {
   const cfg = LEAGUES[league], rows = [], props = [];
-  for (const st of states) walk(league, st, (g, hist, R) => {
-    const av = availFor(g), m = predict(league, hist, R, g, av, st.names);
+  for (const st of states) { const x = opt.prep?.(st) || {}; walk(league, st, (g, hist, R) => {
+    const av = (x.avail || availFor)(g), m = predict(league, hist, R, { ...g, wx: x.wx?.(g) || null }, av, st.names, x.env);
     const row = { g, tot: g.hs + g.as, mar: g.hs - g.as, m, base: m.base };
     if (league === 'nba') {
       const out = m.scorers.map((L) => L.slice(0, 3).filter((p) => p.missed <= 30 && av(p.id))), d = out.map(v1Dock);
@@ -52,7 +55,7 @@ export function test(league, states) {
       });
     }
     rows.push(row);
-  });
+  }); }
   const score = (f) => { const e = rows.map((r) => { const x = f(r); return [x.total - r.tot, x.margin - r.mar]; }); return { totalBias: r2(mean(e.map((x) => x[0]))), totalMiss: r2(mean(e.map((x) => Math.abs(x[0])))), marginMiss: r2(mean(e.map((x) => Math.abs(x[1])))) }; };
   const out = { league, games: rows.length, model: score((r) => r.m), noAdjust: score((r) => r.base) };
   if (league === 'nba') { out.v1Rebuilt = score((r) => r.v1); out.halfDock = score((r) => r.half); }
