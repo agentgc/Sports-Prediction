@@ -1,0 +1,103 @@
+{
+ "in": [
+  {
+   "name": "Wind",
+   "league": "NFL totals",
+   "text": "0.28 points lower for each mph above an average game. Held up in 2022 to 2026."
+  },
+  {
+   "name": "Rain or snow",
+   "league": "NFL totals",
+   "text": "About 5 points lower. Held up."
+  },
+  {
+   "name": "Regulars out, not just the quarterback",
+   "league": "NFL margin",
+   "text": "About half a point for each full-time player missing. Held up as one number for the whole team, but not split by position."
+  },
+  {
+   "name": "Chance a listed player plays",
+   "league": "NFL",
+   "text": "Questionable regulars played 71% of the time, quarterbacks 52%, doubtful 1%. The old model assumed 50% and 25%."
+  },
+  {
+   "name": "Back-to-back",
+   "league": "NBA margin",
+   "text": "1.7 points worse on the second night. Held up."
+  },
+  {
+   "name": "Traded scorers",
+   "league": "NBA margin",
+   "text": "8% of his average moves from the old team to the new one. Held up."
+  },
+  {
+   "name": "Starting quarterback out",
+   "league": "College margin",
+   "text": "4.8 points. Held up. It can only work when ESPN lists him as out."
+  }
+ ],
+ "out": [
+  {
+   "name": "Rest days, byes, short weeks",
+   "league": "NFL and college",
+   "text": "NFL rest helped in recent seasons but not in the older ones. College showed nothing steady."
+  },
+  {
+   "name": "Travel and time zones",
+   "league": "All three",
+   "text": "No effect that lasted. College distances were estimated from state to state."
+  },
+  {
+   "name": "Altitude",
+   "league": "All three",
+   "text": "Showed up in one set of seasons and not the other."
+  },
+  {
+   "name": "Mid-season coaching change",
+   "league": "NFL and NBA",
+   "text": "No clear effect. There were only 23 NFL and 13 NBA changes, so a small one could be hiding."
+  },
+  {
+   "name": "Mid-season trades",
+   "league": "NFL",
+   "text": "No effect from counting players gained and lost."
+  },
+  {
+   "name": "Cold and heat",
+   "league": "NFL totals",
+   "text": "Cold mattered in recent seasons only, and wind explains part of it."
+  },
+  {
+   "name": "Injured body part",
+   "league": "NFL",
+   "text": "Knee, ankle, hamstring and the rest did not predict who plays any better than the status does."
+  },
+  {
+   "name": "Lead rushers and receivers out",
+   "league": "College",
+   "text": "Close, but just missed the bar."
+  }
+ ],
+ "untested": [
+  {
+   "name": "Weather",
+   "league": "College",
+   "text": "No past weather records were available. Not used."
+  },
+  {
+   "name": "Day-to-day and questionable",
+   "league": "NBA",
+   "text": "No past injury reports were available. Still a 50% guess. The Record page now tracks how often these players really play."
+  },
+  {
+   "name": "Coaching changes and transfers",
+   "league": "College",
+   "text": "No usable history was found. Not used."
+  },
+  {
+   "name": "Other injuries",
+   "league": "College",
+   "text": "No past injury reports exist. Only the quarterback could be worked out, from box scores."
+  }
+ ]
+}
