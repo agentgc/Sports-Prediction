@@ -180,9 +180,11 @@ async function showRecord() {
   const [bk, bt] = await Promise.allSettled([load('picks.json'), load('backtest.json')]); if (seq !== S.seq) return;
   const all = bk.value?.picks || [], ps = all.filter((p) => S.rec === 'all' || p.l === S.rec), s = summarize(ps), wait = ps.filter((p) => !p.res).length;
   const started = all.length ? new Date(all[0].ts).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : null;
-  let h = `<div class="row" role="group" aria-label="League">${[['all', 'All'], ...Object.entries(LEAGUES).map(([k, c]) => [k, c.name])].map(([k, n]) => `<button class="chip" data-rec="${k}" aria-pressed="${k === S.rec}">${n}</button>`).join('')}</div><h2>Live record</h2>`;
+  let h = `<div class="row" role="group" aria-label="League">${[['all', 'All'], ...Object.entries(LEAGUES).map(([k, c]) => [k, c.name])].map(([k, n]) => `<button class="chip" data-rec="${k}" aria-pressed="${k === S.rec}">${n}</button>`).join('')}</div>`;
+  const upd = bk.value?.updated ? new Date(bk.value.updated) : null, stale = !upd || Date.now() - upd > 2 * 3600000;
+  h += `<div class="card"><p><b>Reporting: ${stale ? 'behind' : 'on'}</b> — an hourly job on GitHub locks picks before games and grades finals, even when this site and your phone are off.</p><p class="sub">${upd ? `Last report ${esc(upd.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}. ` : 'No report on file yet. '}${all.length} picks locked, ${all.filter((p) => p.res).length} graded, ${all.filter((p) => !p.res).length} waiting.${stale ? ' If this stays behind, the hourly job needs attention in GitHub Actions.' : ''}</p></div><h2>Live record</h2>`;
   if (bk.status === 'rejected') h += '<div class="card msg"><p><b>The record didn’t load.</b></p><button class="chip" data-retry>Try again</button></div>';
-  else if (!s.n) h += `<div class="card msg"><p><b>No graded picks yet.</b></p><p>${wait ? `${wait} picks are locked and waiting on results.` : 'Picks are locked before each game by a daily job, then graded here. The first ones show up after that job runs.'}</p></div>`;
+  else if (!s.n) h += `<div class="card msg"><p><b>No graded picks yet.</b></p><p>${wait ? `${wait} picks are locked and waiting on results. They grade automatically after the finals, no need to open this page.` : 'Picks are locked before each game by the hourly job, then graded here.'}</p>${wait ? `<div class="wide"><table class="data"><thead><tr><th>Locked pick</th><th>Starts</th></tr></thead><tbody>${ps.filter((p) => !p.res).map((p) => `<tr><td>${esc(p.a)} at ${esc(p.h)} (${esc(LEAGUES[p.l].name)})</td><td>${esc(new Date(p.ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
   else {
     h += `<div class="card">${recRow('Winners', s.w)}${recRow('Spreads', s.s, 1)}${recRow('Totals', s.t, 1)}<p class="sub">Every pick since ${esc(started)}, ${s.n} games graded, ${wait} waiting. Gold mark: 52.4%, what you need to break even at standard −110 prices.</p></div>`;
     h += `<h2>Are the win chances honest?</h2><div class="card">${s.vsMarket ? `<p>Brier score, lower is better: model <b>${s.vsMarket.model.toFixed(3)}</b>, sportsbook <b>${s.vsMarket.market.toFixed(3)}</b>, coin flip 0.250. ${s.vsMarket.n} games, ${sampleLabel(s.vsMarket.n).toLowerCase()}.</p>` : `<p>Brier score, lower is better: model <b>${s.brier.toFixed(3)}</b>, coin flip 0.250.</p>`}${calTable(s.cal)}</div>`;
@@ -195,6 +197,7 @@ async function showRecord() {
   }
   h += `<h2>Old model, Christmas 2026</h2><div class="card"><p>5-3 winners, 2-6 spreads, 3-5 totals.</p><p class="sub">As first reported. Not verified and not counted above. The individual picks are not on file, and the totals record may have been graded wrong.</p></div>`;
   if (!s.n) h += factorRecord([]);
+  if (bt.value?.season) h += seasonReplay(bt.value.season);
   if (bt.value) h += backtest(bt.value);
   main.innerHTML = h; place(); spans();
 }
@@ -205,6 +208,11 @@ function factorRecord(ps) {
 }
 const calTable = (c) => `<table class="data"><thead><tr><th>Model said</th><th>Actually won</th><th>Games</th></tr></thead><tbody>${c.map((b) => `<tr><td>${pct(b.lo)} to ${pct(b.lo + 0.1)}</td><td>${b.n ? pct(b.hit) : 'None yet'}</td><td>${b.n}</td></tr>`).join('')}</tbody></table>`;
 
+function seasonReplay(SN) {
+  const wl = (x) => x && x.w + x.l ? `${x.w}-${x.l} (${(100 * x.pct).toFixed(1)}%)` : '—';
+  const rows = ['nba', 'nfl', 'cfb'].filter((k) => SN[k] && (S.rec === 'all' || S.rec === k)).map((k) => { const x = SN[k], v = x.vsMarket; return `<tr><td>${LEAGUES[k].name}<br><span class="sub">${x.games} old games replayed</span></td><td>${(100 * x.winner.hit).toFixed(1)}%</td><td>${v ? wl(v.spread.all) : '—'}</td><td>${v ? wl(v.total.all) : '—'}</td><td>${v ? `${(100 * v.modelWinner).toFixed(1)}% / ${(100 * v.marketWinner).toFixed(1)}%` : '—'}</td></tr>`; }).join('');
+  return rows ? `<h2>Old games scrubbed: this-season replay</h2><div class="card"><p>Every finished game this season, replayed in order using only earlier results, then graded. This is a backtest, not live picks — it knows who actually played and the actual weather, so it flatters the model. Kept separate from the live record above.</p><div class="wide"><table class="data"><thead><tr><th>League</th><th>Winners</th><th>Spreads vs line</th><th>Totals vs line</th><th>Winners, model / sportsbook</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note">52.4% is break-even at standard −110 prices. Spreads and totals here are around a coin flip — no proven edge. Replay ran ${esc(SN.ran || '')}, model ${esc(SN.version || '')}.</p></div>` : '';
+}
 function backtest(b) {
   const H = b.history; if (!H) return '';
   const N0 = H.nba.vsMarket; const wl = (x) => `${x.w}-${x.l} (${(100 * x.pct).toFixed(1)}%)`, mk = (k) => { const v = H[k].vsMarket; return `<tr><td>${LEAGUES[k].name}<br><span class="sub">${H[k].seasons}</span></td><td>${wl(v.spread.all)}</td><td>${wl(v.total.all)}</td><td>${(100 * v.modelWinner).toFixed(1)}% / ${(100 * v.marketWinner).toFixed(1)}%</td></tr>`; };

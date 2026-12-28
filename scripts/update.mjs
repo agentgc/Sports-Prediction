@@ -115,6 +115,7 @@ const snaps = states.nfl ? await snapsFor(states.nfl) : null;
 grade(states, book, snaps);
 for (const l of ['nba', 'nfl', 'cfb']) if (states[l]) { try { await publish(l, states[l], book, l === 'nfl' ? snaps : null); } catch (x) { warn(l, 'publish', x.message); } }
 book.picks.sort((a, b) => a.ms - b.ms); book.updated = new Date(NOW).toISOString();
+book.report = { updated: book.updated, locked: book.picks.length, graded: book.picks.filter((p) => p.res).length, waiting: book.picks.filter((p) => !p.res).length, problems };
 write('picks.json', book);
 console.log('picks on file', book.picks.length, 'problems', problems);
 if (problems > 5) process.exitCode = 1;
