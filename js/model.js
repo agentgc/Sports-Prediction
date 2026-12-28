@@ -272,14 +272,38 @@ export function predict(league, games, ratings, game, avail, names, env = {}) {
 export const implied = (ml) => (ml == null || !isFinite(ml) || ml === 0 ? null : ml < 0 ? -ml / (-ml + 100) : 100 / (ml + 100));
 export function noVig(home, away) { const h = implied(home), a = implied(away); return h == null || a == null ? null : h / (h + a); }
 
+// Break-even at standard -110 spread/total prices. ESPN's feed here does not
+// carry the actual spread/total odds, so -110 is an explicit assumption, and
+// every verdict below is paper-only until live results prove otherwise.
+export const BREAK_EVEN = 110 / 210;               // 52.38%
+// The line already contains most of what the model knows: in backtests the
+// sportsbook's margin/total miss is smaller than the model's in every league
+// (docs/BACKTEST.md), and raw model-vs-line gaps hit only ~51% on spreads and
+// ~48-51% on totals, below break-even. So a gap is shrunk toward the market
+// before it becomes a cover probability. 0.4 is a conservative prior anchor,
+// NOT a fitted edge; refit it walk-forward once 250+ live picks with closing
+// lines are graded, and only then reconsider any 'bet' verdict.
+export const MARKET_SHRINK = 0.4;
+export function coverProb(gap, sd) { return Phi(MARKET_SHRINK * Math.abs(gap) / sd); }
+export function betVerdict(pCover, label) {
+  if (label === 'Big gap') return 'No bet — big gap usually means missing news';
+  if (pCover == null || pCover < BREAK_EVEN + 0.03) return 'No bet — under break-even after shrinking to the market';
+  return 'Paper only — no proven edge yet';
+}
+
 // line: {sp: home spread, tot, hml, aml}, any may be null.
 export function makePicks(league, m, line) {
   const cfg = LEAGUES[league], out = {};
   out.w = { side: m.margin >= 0 ? 'h' : 'a', p: m.margin >= 0 ? m.pHome : 1 - m.pHome, mkt: line ? noVig(line.hml, line.aml) : null };
   out.w.label = out.w.p < 0.55 ? 'Toss-up' : out.w.p < 0.68 ? 'Lean' : 'Favored';
-  const gapPick = (gap, pos, neg) => (Math.abs(gap) < 0.05 ? null : { side: gap > 0 ? pos : neg, gap: Math.abs(gap), label: Math.abs(gap) < cfg.gapSmall ? 'Toss-up' : Math.abs(gap) >= cfg.gapBig ? 'Big gap' : 'Lean' });
-  out.s = line?.sp == null ? null : gapPick(m.margin + line.sp, 'h', 'a');
-  out.t = line?.tot == null ? null : gapPick(m.total - line.tot, 'o', 'u');
+  const gapPick = (gap, pos, neg, sd) => {
+    if (Math.abs(gap) < 0.05) return null;
+    const label = Math.abs(gap) < cfg.gapSmall ? 'Toss-up' : Math.abs(gap) >= cfg.gapBig ? 'Big gap' : 'Lean';
+    const pCover = coverProb(gap, sd);
+    return { side: gap > 0 ? pos : neg, gap: Math.abs(gap), label, pCover, breakEven: BREAK_EVEN, edge: pCover - BREAK_EVEN, verdict: betVerdict(pCover, label) };
+  };
+  out.s = line?.sp == null ? null : gapPick(m.margin + line.sp, 'h', 'a', cfg.sdMargin);
+  out.t = line?.tot == null ? null : gapPick(m.total - line.tot, 'o', 'u', cfg.sdTotal);
   return out;
 }
 
@@ -319,6 +343,8 @@ export function sampleLabel(n) { return n < 30 ? 'Too few to judge' : n < 250 ? 
 export function summarize(picks) {
   const rec = () => ({ W: 0, L: 0, P: 0 }), out = { n: 0, w: rec(), s: rec(), t: rec(), over: 0, under: 0, totGap: 0, totGapN: 0 };
   const cal = Array.from({ length: 5 }, () => ({ n: 0, p: 0, y: 0 })); let br = 0, bn = 0, bm = 0, bmM = 0, mn = 0;
+  let ll = 0, llM = 0; const clv = { s: [], t: [] };
+  const logLoss = (p, y) => { const q = clamp(p, 0.01, 0.99); return -(y ? Math.log(q) : Math.log(1 - q)); };
   for (const p of picks) {
     if (p.pick.t) { p.pick.t === 'o' ? out.over++ : out.under++; }
     if (p.line.tot != null) { out.totGap += p.model.t - p.line.tot; out.totGapN++; }
@@ -326,12 +352,19 @@ export function summarize(picks) {
     out.n++; for (const k of ['w', 's', 't']) if (g[k]) out[k][g[k]]++;
     if (g.w === 'P') continue;
     const y = p.res.hs > p.res.as ? 1 : 0, ph = p.model.p; br += (ph - y) ** 2; bn++;
-    if (p.line.ph != null) { bm += (p.line.ph - y) ** 2; bmM += (ph - y) ** 2; mn++; }
+    if (p.line.ph != null) { bm += (p.line.ph - y) ** 2; bmM += (ph - y) ** 2; mn++; ll += logLoss(ph, y); llM += logLoss(p.line.ph, y); }
+    // Closing-line value, in points, in the pick's direction. Positive means
+    // the market moved toward the locked pick after it was locked — the
+    // standard early evidence for or against a real edge, win or lose.
+    if (p.close && p.pick.s && p.line.sp != null && p.close.sp != null) clv.s.push(p.pick.s === 'h' ? p.line.sp - p.close.sp : p.close.sp - p.line.sp);
+    if (p.close && p.pick.t && p.line.tot != null && p.close.tot != null) clv.t.push(p.pick.t === 'o' ? p.close.tot - p.line.tot : p.line.tot - p.close.tot);
     const c = Math.max(ph, 1 - ph), hit = (ph >= 0.5) === (y === 1) ? 1 : 0, b = cal[Math.min(4, Math.floor((c - 0.5) * 10))];
     b.n++; b.p += c; b.y += hit;
   }
   out.brier = bn ? br / bn : null; out.brierN = bn;
-  out.vsMarket = mn ? { n: mn, model: bmM / mn, market: bm / mn } : null;
+  out.vsMarket = mn ? { n: mn, model: bmM / mn, market: bm / mn, logLossModel: ll / mn, logLossMarket: llM / mn } : null;
+  const clvSum = (a) => a.length ? { n: a.length, avg: a.reduce((x, y) => x + y, 0) / a.length, beat: a.filter((x) => x > 0).length / a.length } : null;
+  out.clv = { s: clvSum(clv.s), t: clvSum(clv.t) };
   out.cal = cal.map((b, i) => ({ lo: 0.5 + i / 10, hi: 0.6 + i / 10, n: b.n, said: b.n ? b.p / b.n : null, hit: b.n ? b.y / b.n : null }));
   out.avgTotGap = out.totGapN ? out.totGap / out.totGapN : null;
   return out;

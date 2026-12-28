@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1 (December 28, 2026) — honesty/calibration, no new edge claimed
+
+- Spread/total picks now show a cover chance after shrinking the model-vs-line gap toward the market (×0.4, a conservative prior anchor, not fitted), against the 52.4% break-even at assumed −110 prices, with a No bet / Paper only verdict. Backtest hit rates (spreads ~51%, totals ~48–51%) are below break-even, so nothing is presented as a proven bet.
+- Record page adds log loss (model vs sportsbook) and closing-line value for spreads/totals from the closing lines already stored with each pick. Sustained positive CLV over 250+ graded picks is the gate for reconsidering any bet verdict; the shrink factor should then be refit walk-forward.
+- Stale ESPN/season data now freezes verdicts to "Stale data — no bet" instead of only warning.
+- Tests: 27 passing, including cover-probability shrink, paper-only verdicts, log loss and CLV signs. (Local v2.1 tests that had never been pushed are included; remote test file was a strict subset.)
+
 ## 2.1.0 (December 26, 2026)
 
 **Added to the model** (each passed on seasons it was not fitted on, see `docs/FACTORS.md`)
