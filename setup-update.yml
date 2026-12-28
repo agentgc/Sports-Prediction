@@ -4,8 +4,7 @@ name: Update picks and grades
 # Scheduled runs only fire from the default branch.
 on:
   schedule:
-    - cron: '17 11-23 * * *'   # hourly, about 6am-6pm Central
-    - cron: '17 0-4 * * *'     # hourly, about 6pm-10pm Central
+    - cron: '17 * * * *'       # hourly, 24/7 — reporting runs on GitHub even when the site/phone is off
   workflow_dispatch:
 permissions:
   contents: write
