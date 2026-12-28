@@ -37,7 +37,12 @@ export async function scoreboard(l, dates, opt) {
   const day = 86400000, from = Date.UTC(+m[1], +m[2] - 1, +m[3]), to = Date.UTC(+m[4], +m[5] - 1, +m[6]);
   const days = [];
   for (let t = from; t <= to && days.length < 31; t += day) days.push(new Date(t).toISOString().slice(0, 10).replaceAll('-', ''));
-  const all = (await Promise.all(days.map((d) => scoreboardDay(l, d, opt)))).flat();
+  // One bad day must not sink the whole range: keep every day that answered,
+  // and only fail when every day failed.
+  const settled = await Promise.allSettled(days.map((d) => scoreboardDay(l, d, opt)));
+  const ok = settled.filter((r) => r.status === 'fulfilled');
+  if (!ok.length) throw settled[0].reason;
+  const all = ok.flatMap((r) => r.value);
   return [...new Map(all.map((e) => [e.id, e])).values()].sort((a, b) => a.ms - b.ms);
 }
 export const injuries = (l, opt) => getJSON(`${SITE}${PATH[l]}/injuries`, opt).then(parseInjuries);

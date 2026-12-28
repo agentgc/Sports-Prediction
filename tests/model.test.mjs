@@ -150,3 +150,21 @@ test('summary reports log loss vs market and closing-line value', () => {
   assert.ok(s.vsMarket.logLossModel < s.vsMarket.logLossMarket);
   near(s.clv.s.avg, 0); near(s.clv.s.beat, 0.5); // home pick beat close by 1, away pick lost 1 near(s.clv.t.avg, 0); near(s.clv.t.beat, 0.5); // over beat close by 2, under lost 2
 });
+
+test('ESPN scoreboard range: one failed day does not sink the rest', async () => {
+  const realFetch = globalThis.fetch;
+  const ev = (id, date) => ({ events: [{ id, date, competitions: [{ competitors: [
+    { homeAway: 'home', team: { id: '1', abbreviation: 'H' }, score: '1' },
+    { homeAway: 'away', team: { id: '2', abbreviation: 'A' }, score: '0' }], status: { type: { state: 'pre' } } }] }] });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('dates=20261227')) return { ok: false, status: 400, json: async () => ({}) };
+    const d = /dates=(\d{8})/.exec(String(url))[1];
+    return { ok: true, status: 200, json: async () => ev(d, '2026-12-28T00:00Z') };
+  };
+  try {
+    const out = await espn.scoreboard('nba', '20261226-20261228', { tries: 1 });
+    assert.deepEqual(out.map((e) => e.id), ['20261226', '20261228']);
+    globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({}) });
+    await assert.rejects(() => espn.scoreboard('nba', '20261226-20261228', { tries: 1 }), /400/);
+  } finally { globalThis.fetch = realFetch; }
+});
