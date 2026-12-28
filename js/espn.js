@@ -25,8 +25,21 @@ export async function getJSON(url, { tries = 3, timeout = 10000, who = 'ESPN' } 
 
 export const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d).replaceAll('-', '');
 
-export const scoreboard = (l, dates, opt) =>
-  getJSON(`${SITE}${PATH[l]}/scoreboard?dates=${dates}&limit=300${l === 'cfb' ? '&groups=80' : ''}`, opt).then((j) => (j.events || []).map(parseEvent).filter(Boolean));
+const scoreboardDay = (l, date, opt) =>
+  getJSON(`${SITE}${PATH[l]}/scoreboard?dates=${date}&limit=300${l === 'cfb' ? '&groups=80' : ''}`, opt).then((j) => (j.events || []).map(parseEvent).filter(Boolean));
+// ESPN answers 400 ("Failed to get events endpoint") for date ranges
+// (dates=YYYYMMDD-YYYYMMDD) as of Dec 2026, while single days work. That
+// broke every hourly update run: ingest and publish both asked for ranges,
+// so no picks were ever saved. Fan a range out into one call per day.
+export async function scoreboard(l, dates, opt) {
+  const m = /^(\d{4})(\d{2})(\d{2})-(\d{4})(\d{2})(\d{2})$/.exec(dates || '');
+  if (!m) return scoreboardDay(l, dates, opt);
+  const day = 86400000, from = Date.UTC(+m[1], +m[2] - 1, +m[3]), to = Date.UTC(+m[4], +m[5] - 1, +m[6]);
+  const days = [];
+  for (let t = from; t <= to && days.length < 31; t += day) days.push(new Date(t).toISOString().slice(0, 10).replaceAll('-', ''));
+  const all = (await Promise.all(days.map((d) => scoreboardDay(l, d, opt)))).flat();
+  return [...new Map(all.map((e) => [e.id, e])).values()].sort((a, b) => a.ms - b.ms);
+}
 export const injuries = (l, opt) => getJSON(`${SITE}${PATH[l]}/injuries`, opt).then(parseInjuries);
 export const summary = (l, id, opt) => getJSON(`${SITE}${PATH[l]}/summary?event=${id}`, opt);
 export const closingOdds = (l, id, opt) => getJSON(`${CORE}${corePath(l)}/events/${id}/competitions/${id}/odds/100`, opt).then(parseCoreOdds);
