@@ -1,19 +1,21 @@
-// Daily job (GitHub Action). Reads ESPN's public feeds, NFL snap counts from
+// Hourly job (GitHub Action). Reads ESPN's public feeds, NFL snap counts from
 // nflverse and forecasts from Open-Meteo. No keys.
 //  1. add finished games to data/<league>.json
 //  2. publish picks for games starting in the next 30 hours; once a game has
 //     started its pick is frozen and never edited again
-//  3. grade finished games and store ESPN's closing line next to the pick
+//  3. relearn how much the forecast should trust the model over the line
+//  4. grade finished games and store ESPN's closing line next to the pick
 // Every change is a git commit, so the public record can be audited.
 // Run:  node scripts/update.mjs [--dry]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, makePicks, pointsProp, regulars } from '../js/model.js';
+import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, makePicks, forecast, pointsProp, regulars } from '../js/model.js';
 import * as espn from '../js/espn.js';
 import { availability, extraMissing } from '../js/inputs.js';
 import { forecasts } from '../js/weather.js';
 import { fetchSnaps } from './nflverse.mjs';
+import { learnBlend } from './blend.mjs';
 
 const DATA = process.env.WOLF_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), '../data');
 const DRY = process.argv.includes('--dry'), DAY = 86400000, NOW = process.env.WOLF_NOW ? Date.parse(process.env.WOLF_NOW) : Date.now();
@@ -72,12 +74,12 @@ async function publish(l, st, book, snaps) {
     if (e.off || e.state !== 'pre' || e.ms <= NOW || e.ms > NOW + 30 * 3600000 || (e.type !== 2 && e.type !== 3)) continue;
     const av = availability(inj, e.ms, l), m = predict(l, games, R, { h: e.home.id, a: e.away.id, n: e.n, ms: e.ms, wx: wx[e.id] || null, extra }, av, st.names, { snaps });
     if (!R.idx.has(e.home.id) || !R.idx.has(e.away.id)) continue;               // no history, no pick
-    const pk = makePicks(l, m, e.line), ph = pk.w.mkt;
+    const fc = forecast(l, m, e.line, blend), pk = makePicks(l, m, e.line, fc, wx[e.id]), ph = fc.book;
     const p = { id: e.id, l, ms: e.ms, h: e.home.abbr, a: e.away.abbr, v: MODEL_VERSION, ts: NOW,
-      model: { m: r1(m.margin), t: r1(m.total), p: r3(m.pHome) }, adj: { m: r1(m.adj.home.margin - m.adj.away.margin), t: r1(m.adj.home.total + m.adj.away.total) },
+      model: { m: r1(m.margin), t: r1(m.total), p: r3(m.pHome) }, fc: { m: r1(fc.margin), t: r1(fc.total), p: r3(fc.p), w: fc.w }, adj: { m: r1(m.adj.home.margin - m.adj.away.margin), t: r1(m.adj.home.total + m.adj.away.total) },
       f: m.lines.filter((x) => Math.abs(x.margin) >= 0.05 || Math.abs(x.total) >= 0.05).map((x) => [x.key, r2(x.margin), r2(x.total)]),
       line: { sp: e.line?.sp ?? null, tot: e.line?.tot ?? null, ph: ph == null ? null : r3(ph) }, pick: { w: pk.w.side, s: pk.s?.side ?? null, t: pk.t?.side ?? null }, res: null };
-    if (!injOK) p.noInj = 1;
+    if (!injOK) p.noInj = 1; if (pk.t?.trial) p.trial = 1;
     if (wx[e.id] && !wx[e.id].indoor) p.wx = [Math.round(wx[e.id].wind), wx[e.id].wet, r1(wx[e.id].mm)];
     // Every listed regular, so the assumed chances of playing can be checked later.
     const reg = l === 'nba' ? m.scorers.flat() : l === 'nfl' && snaps ? [e.home.id, e.away.id].flatMap((t) => regulars(games, snaps, t, e.ms, cfg)) : [];
@@ -113,8 +115,12 @@ const book = read('picks.json', { picks: [] }), states = {};
 for (const l of ['nba', 'nfl', 'cfb']) { try { states[l] = await ingest(l); } catch (x) { warn(l, 'ingest', x.message); states[l] = read(l + '.json', null); } }
 const snaps = states.nfl ? await snapsFor(states.nfl) : null;
 grade(states, book, snaps);
+const blend = { updated: new Date(NOW).toISOString(), leagues: { ...read('blend.json', {}).leagues } };
+for (const l of ['nba', 'nfl', 'cfb']) { try { const b = learnBlend(l, states[l]); if (b) blend.leagues[l] = b; } catch (x) { warn(l, 'blend', x.message); } }
+write('blend.json', blend); console.log('model weight', JSON.stringify(Object.fromEntries(Object.entries(blend.leagues).map(([k, b]) => [k, b.w]))));
 for (const l of ['nba', 'nfl', 'cfb']) if (states[l]) { try { await publish(l, states[l], book, l === 'nfl' ? snaps : null); } catch (x) { warn(l, 'publish', x.message); } }
 book.picks.sort((a, b) => a.ms - b.ms); book.updated = new Date(NOW).toISOString();
+book.runs = [...(book.runs || []), Math.round(NOW / 60000)].filter((t) => t > NOW / 60000 - 2880);   // when the job reported, last 48 hours
 book.report = { updated: book.updated, locked: book.picks.length, graded: book.picks.filter((p) => p.res).length, waiting: book.picks.filter((p) => !p.res).length, problems };
 write('picks.json', book);
 console.log('picks on file', book.picks.length, 'problems', problems);

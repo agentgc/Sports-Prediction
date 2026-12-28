@@ -1,7 +1,7 @@
-import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, makePicks, pointsProp, gradePick, summarize, wilson, sampleLabel, gradeFactors, gradeStatuses, FACTOR_NAMES, NEED } from './model.js';
-import * as espn from './espn.js';
-import { availability, extraMissing } from './inputs.js';
-import { forecasts } from './weather.js';
+import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, forecast, makePicks, pointsProp, gradePick, summarize, wilson, sampleLabel, gradeFactors, gradeStatuses, FACTOR_NAMES, NEED } from './model.js?v=3.0.0';
+import * as espn from './espn.js?v=3.0.0';
+import { availability, extraMissing } from './inputs.js?v=3.0.0';
+import { forecasts } from './weather.js?v=3.0.0';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), DAY = 86400000;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -48,8 +48,8 @@ async function showPicks(quiet) {
   // Weather needs the game list, so it chains off the scoreboard. NBA also asks
   // for the day before, to spot back-to-backs that have not been played yet.
   const evP = espn.scoreboard(l, key.split(':')[1]), prior = espn.ymd(new Date(Date.now() + (S.day - 1) * DAY));
-  const [evR, histR, injR, bookR, wxR, preR, snapR] = await Promise.allSettled([evP, history(l), espn.injuries(l), load('picks.json'),
-    l === 'nfl' ? evP.then((v) => forecast(key, v)) : {}, l === 'nba' ? (once['d' + prior] ??= espn.scoreboard(l, prior).catch((x) => { delete once['d' + prior]; throw x; })) : [], l === 'nfl' ? load('nfl-snaps.json') : null]);
+  const [evR, histR, injR, bookR, wxR, preR, snapR, blR] = await Promise.allSettled([evP, history(l), espn.injuries(l), load('picks.json'),
+    l === 'nfl' ? evP.then((v) => skies(key, v)) : {}, l === 'nba' ? (once['d' + prior] ??= espn.scoreboard(l, prior).catch((x) => { delete once['d' + prior]; throw x; })) : [], l === 'nfl' ? load('nfl-snaps.json') : null, load('blend.json')]);
   if (!live()) return;
   if (evR.status === 'fulfilled') { evs = evR.value; mem.set(key, { at: Date.now(), evs }); } else if (cached) { evs = cached.evs; stale = cached.at; }
   if (!evs) {
@@ -60,12 +60,12 @@ async function showPicks(quiet) {
   const H = histR.value, inj = injR.value || [], graded = gradeFactors(bookR.value?.picks || []), locked = new Map((bookR.value?.picks || []).map((p) => [p.id, p])), notes = [];
   if (stale) notes.push(`ESPN isn’t answering. Showing games saved at ${new Date(stale).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.`);
   if (!H) notes.push('Season results didn’t load, so there are no picks right now.');
-  else if (H.behind) notes.push('Season results are out of date, so picks are weaker than usual.');
+  else if (H.behind) notes.push('Season results are out of date, so the model’s own numbers are weaker than usual.');
   if (injR.status === 'rejected') notes.push(l === 'cfb' ? 'College injury list didn’t load. Missing quarterbacks are not counted.' : 'Injury report didn’t load. Picks ignore injuries for now.');
   if (wxR.status === 'rejected' && evR.status === 'fulfilled') notes.push('Weather didn’t load. Outdoor totals ignore it for now.');
   if (snapR.status === 'rejected') notes.push('NFL snap counts didn’t load. Only quarterback injuries count for now.');
   st.innerHTML = notes.length ? notes.map((n) => `<span class="note">${esc(n)}</span>`).join('<br>') : `Updated ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. Lines are ESPN’s DraftKings feed.`;
-  const env = { graded, stale: !!stale || !!H?.behind, snaps: snapR.value || null, wx: wxR.value || {}, wxFail: wxR.status === 'rejected', extra: (preR.value || []).filter((e) => !e.off).map((e) => ({ h: e.home.id, a: e.away.id, ms: e.ms })) };
+  const env = { graded, blend: blR.value || null, snaps: snapR.value || null, wx: wxR.value || {}, wxFail: wxR.status === 'rejected', extra: (preR.value || []).filter((e) => !e.off).map((e) => ({ h: e.home.id, a: e.away.id, ms: e.ms })) };
   const order = { in: 0, pre: 1, post: 2 }; evs.sort((a, b) => order[a.state] - order[b.state] || a.ms - b.ms);
   const R = H && fitRatings(H.games, LEAGUES[l], Date.now());
   S.ctx = new Map();
@@ -73,11 +73,11 @@ async function showPicks(quiet) {
   else box.innerHTML = evs.map((e) => { try { return card(l, e, H, R, inj, locked.get(e.id), env); } catch (x) { console.error(x); return `<div class="card">${teams(e)}<p class="note">This game’s pick couldn’t be worked out.</p></div>`; } }).join('');
   box.setAttribute('aria-busy', 'false');
   box.querySelectorAll('details[data-k]').forEach((d) => { if (S.open.has(d.dataset.k)) d.open = true; });
-  schedule(evs);
+  place(); schedule(evs);
 }
 // A forecast barely moves in half an hour, so keep it that long.
 const wxMem = {};
-function forecast(key, evs) { const c = wxMem[key]; if (c && Date.now() - c.at < 1800000) return c.p; const p = forecasts(S.league, evs); wxMem[key] = { at: Date.now(), p }; p.catch(() => { delete wxMem[key]; }); return p; }
+function skies(key, evs) { const c = wxMem[key]; if (c && Date.now() - c.at < 1800000) return c.p; const p = forecasts(S.league, evs); wxMem[key] = { at: Date.now(), p }; p.catch(() => { delete wxMem[key]; }); return p; }
 function schedule(evs) {
   clearTimeout(S.timer);
   const soon = evs.some((e) => e.state === 'in' || (e.state === 'pre' && Math.abs(e.ms - Date.now()) < 3600000));
@@ -91,21 +91,26 @@ function teams(e, m) {
   return `<div class="when"><span>${esc(when)}</span><span>${e.state === 'pre' && m ? 'Projected' : e.state === 'in' ? 'Live' : ''}</span></div>${row(e.away, m?.away)}${row(e.home, m?.home)}`;
 }
 
+const gauge = (p, book) => `<div class="gauge" aria-hidden="true"><i data-l="0" data-w="${100 * p}"></i>${book == null ? '' : `<u data-l="${100 * book}"></u>`}</div>`;
 function card(l, e, H, R, inj, lock, env) {
-  if (!H || !R.idx.has(e.home.id) || !R.idx.has(e.away.id) || e.off) return `<article class="card game">${teams(e)}${H && !e.off ? '<p class="sub">No pick: not enough results on file for one of these teams.</p>' : ''}</article>`;
+  if (!H || !R.idx.has(e.home.id) || !R.idx.has(e.away.id) || e.off) return `<article class="card game">${teams(e)}${H && !e.off ? '<p class="sub">No pick. Not enough results on file for one of these teams.</p>' : ''}</article>`;
   if (e.state !== 'pre') return `<article class="card game">${teams(e)}${lock ? lockedTable(e, lock) : '<p class="sub">No pick was locked before this game started, so nothing is graded.</p>'}</article>`;
-  const av = availability(inj, e.ms, l), m = predict(l, H.games, R, { h: e.home.id, a: e.away.id, n: e.n, ms: e.ms, wx: env.wx[e.id] || null, extra: env.extra }, av, H.names, env), pk = makePicks(l, m, e.line), cfg = LEAGUES[l];
+  const wx = env.wx[e.id] || null, av = availability(inj, e.ms, l), m = predict(l, H.games, R, { h: e.home.id, a: e.away.id, n: e.n, ms: e.ms, wx, extra: env.extra }, av, H.names, env), fc = forecast(l, m, e.line, env.blend), pk = makePicks(l, m, e.line, fc, wx), w = pk.w;
   S.ctx.set(e.id, { l, e, m, av });
-  const nm = (s) => (s === 'h' ? e.home : e.away).abbr, tag = (x) => `<span class="tag ${x === 'Lean' || x === 'Favored' ? 'lean' : x === 'Big gap' ? 'big' : ''}">${x}</span>`;
-  const none = '<td><small>No line yet</small></td><td></td>';
-  const rows = `<tr><th scope="row">Winner</th><td><strong>${esc(nm(pk.w.side))}</strong><small>Model ${pct(pk.w.p)}${pk.w.mkt != null ? `, sportsbook ${pct(pk.w.side === 'h' ? pk.w.mkt : 1 - pk.w.mkt)}` : ''}</small></td><td>${tag(pk.w.label)}</td></tr>
-  <tr><th scope="row">Spread</th>${e.line?.sp == null ? none : pk.s ? `<td><strong>${esc(nm(pk.s.side))} ${line(pk.s.side === 'h' ? e.line.sp : -e.line.sp)}</strong><small>Model has ${esc(e.home.abbr)} ${line(-Math.round(m.margin * 10) / 10)} · cover ${pct(pk.s.pCover)} after shrinking to the market, break-even ${pct(pk.s.breakEven)} at −110</small><small>${env.stale ? 'Stale data — no bet.' : esc(pk.s.verdict)}</small></td><td>${tag(pk.s.label)}</td>` : '<td><small>Model matches the line</small></td><td></td>'}</tr>
-  <tr><th scope="row">Total</th>${e.line?.tot == null ? none : pk.t ? `<td><strong>${pk.t.side === 'o' ? 'Over' : 'Under'} ${e.line.tot}</strong><small>Model has ${f1(m.total)} · cover ${pct(pk.t.pCover)} after shrinking to the market, break-even ${pct(pk.t.breakEven)} at −110</small><small>${env.stale ? 'Stale data — no bet.' : esc(pk.t.verdict)}</small></td><td>${tag(pk.t.label)}</td>` : '<td><small>Model matches the line</small></td><td></td>'}</tr>`;
-  const big = pk.s?.label === 'Big gap' || pk.t?.label === 'Big gap';
-  return `<article class="card game">${teams(e, m)}<table class="pk"><tbody>${rows}</tbody></table>
-  ${big ? '<p class="note">Big gap from the sportsbook. That usually means the model is missing news, not that it found something.</p>' : ''}${m.thin ? '<p class="note">Few games on file for one team. Treat this as a rough guess.</p>' : ''}
-  <details data-k="${e.id}w"><summary>Why these numbers</summary><div>${why(l, e, m, cfg, env)}</div></details>
+  const nm = (x) => esc((x === 'h' ? e.home : e.away).abbr), own = w.side === 'h' ? m.pHome : 1 - m.pHome, bk = w.mkt == null ? null : w.side === 'h' ? w.mkt : 1 - w.mkt;
+  const news = pk.s?.label === 'Big gap' || pk.t?.label === 'Big gap';
+  return `<article class="card game">${teams(e, { home: (fc.total + fc.margin) / 2, away: (fc.total - fc.margin) / 2 })}
+  <div class="call${w.label === 'Toss-up' ? ' toss' : ''}"><b>${w.label === 'Toss-up' ? 'Toss-up' : nm(w.side) + ' to win'}</b><span>${w.label === 'Toss-up' ? `${nm(w.side)} ` : ''}${pct(w.p)}</span></div>${gauge(w.p, bk)}
+  <p class="sub">${bk == null ? 'No sportsbook price yet, so this is the model alone.' : `Sportsbook ${pct(bk)}. Our model on its own ${pct(own)}.`}</p>
+  ${pk.t?.trial ? '<p class="note">On trial: bad weather leans Under here. It is being tracked, not recommended.</p>' : ''}${m.thin ? '<p class="note">Few games on file for one team, so the model’s own number is a rough guess.</p>' : ''}
+  <details data-k="${e.id}s"><summary>Spread and total<em>No pick</em></summary><div>${leans(l, e, m, pk, nm)}${news ? '<p class="note">The model is far from the sportsbook here. That usually means it is missing news.</p>' : ''}</div></details>
+  <details data-k="${e.id}w"><summary>Why the model says that</summary><div>${why(l, e, m, LEAGUES[l], env, fc)}</div></details>
   <details data-k="${e.id}p" data-props="${e.id}"><summary>Player props</summary><div></div></details></article>`;
+}
+function leans(l, e, m, pk, nm) {
+  const row = (n, ln, own, lean) => `<tr><th scope="row">${n}</th><td>${ln}</td><td>${own}</td><td>${lean}</td></tr>`, L = e.line || {};
+  return `<table class="data"><thead><tr><th></th><th>Line</th><th>Model</th><th>Model leans</th></tr></thead><tbody>${row('Spread', L.sp == null ? 'None yet' : `${esc(e.home.abbr)} ${line(L.sp)}`, `${esc(e.home.abbr)} ${line(-Math.round(m.margin * 10) / 10)}`, pk.s ? `${nm(pk.s.side)} ${line(pk.s.side === 'h' ? L.sp : -L.sp)}` : 'Neither')}${row('Total', L.tot ?? 'None yet', f1(m.total), l === 'nba' ? 'Not used' : pk.t ? (pk.t.side === 'o' ? 'Over' : 'Under') : 'Neither')}</tbody></table>
+  <p class="sub">Not picks. Leans like these have won about half the time, and 52.4% is needed to break even. They are locked and graded so we can see if that changes.</p>`;
 }
 
 const verdict = (g) => { const n = g?.n || 0, x = g?.label || 'Unproven'; return `<span class="tag${x === 'Holding up' ? ' w' : x === 'Hurting' ? ' l' : ' un'}">${x}</span><small>${n} graded</small>`; };
@@ -118,7 +123,7 @@ function detail(x, cfg) {
   if (its.length > 6) rows.push(li(`and ${its.length - 6} more`));
   return rows.length ? `<ul>${rows.join('')}</ul>` : x.key === 'regulars' || x.key === 'scorers' || x.key === 'trade' ? 'Several small changes' : '';
 }
-function why(l, e, m, cfg, env) {
+function why(l, e, m, cfg, env, fc) {
   const b = m.base, H = e.home.abbr, lead = (x) => (Math.abs(x) < 0.05 ? 'Even' : `${esc((x > 0 ? e.home : e.away).abbr)} by ${f1(Math.abs(x))}`), cell = (x) => (Math.abs(x) < 0.05 ? '0' : sign(x));
   const who = (x) => (x.side ? `${esc((x.side === 'h' ? e.home : e.away).abbr)}: ` : '');
   const used = m.lines.filter((x) => Math.abs(x.margin) >= 0.05 || Math.abs(x.total) >= 0.05), idle = [...new Set(m.lines.filter((x) => !used.some((u) => u.key === x.key)).map((x) => FACTOR_NAMES[x.key].toLowerCase()))];
@@ -129,16 +134,17 @@ function why(l, e, m, cfg, env) {
   return `<div class="wide"><table class="data led"><thead><tr><th>Step</th><th>${esc(H)} margin</th><th>Total</th><th>Live check</th></tr></thead><tbody>
   <tr><th scope="row">Results alone<small>${e.n ? 'Neutral site, no home bump' : `Includes ${cfg.hfa} for home`}</small></th><td>${cell(b.margin)}</td><td>${f1(b.total)}</td><td></td></tr>
   ${used.map((x) => { const d = detail(x, cfg); return `<tr><th scope="row">${who(x)}${FACTOR_NAMES[x.key]}${x.capped ? ' (at the limit)' : ''}</th><td>${cell(x.margin)}</td><td>${cell(x.total)}</td><td>${verdict(env.graded[l + ':' + x.key])}</td></tr>${d ? `<tr class="more"><td colspan="4">${d}</td></tr>` : ''}`; }).join('')}
-  <tr class="sum"><th scope="row">Projection<small>${lead(m.margin)}</small></th><td>${cell(m.margin)}</td><td>${f1(m.total)}</td><td></td></tr></tbody></table></div>
+  <tr class="sum"><th scope="row">Model on its own<small>${lead(m.margin)}</small></th><td>${cell(m.margin)}</td><td>${f1(m.total)}</td><td></td></tr>
+  ${fc.book == null ? '' : `<tr class="sum"><th scope="row">Forecast shown above<small>${fc.w ? `Sportsbook line, moved ${pct(fc.w)} of the way to the model` : 'The sportsbook line. The model has not earned a say in this league yet'}</small></th><td>${cell(fc.margin)}</td><td>${f1(fc.total)}</td><td></td></tr>`}</tbody></table></div>
   ${idle.length ? `<p class="sub">Checked, no change: ${idle.join(', ')}.</p>` : ''}${gaps.map((g) => `<p class="note">${g}</p>`).join('')}
   <p class="sub">Tested on past seasons (see How it works). Each one stays Unproven until ${NEED} live games have been graded with it and it has clearly helped.</p>`;
 }
 
+const tagOf = (x) => (x ? `<span class="tag ${x.toLowerCase()}">${{ W: 'Right', L: 'Wrong', P: 'Push' }[x]}</span>` : '');
 function lockedTable(e, p) {
-  const nm = (s) => (s === 'h' ? p.h : p.a), done = e.done && e.home.score != null, g = done ? gradePick({ ...p, res: { hs: e.home.score, as: e.away.score } }) : {};
-  const res = (x) => (!done || !x ? '' : `<span class="tag ${x.toLowerCase()}">${{ W: 'Won', L: 'Lost', P: 'Push' }[x]}</span>`);
-  return `<table class="pk"><tbody><tr><th scope="row">Winner</th><td><strong>${esc(nm(p.pick.w))}</strong></td><td>${res(g.w)}</td></tr>
-  ${p.pick.s ? `<tr><th scope="row">Spread</th><td><strong>${esc(nm(p.pick.s))} ${line(p.pick.s === 'h' ? p.line.sp : -p.line.sp)}</strong></td><td>${res(g.s)}</td></tr>` : ''}${p.pick.t ? `<tr><th scope="row">Total</th><td><strong>${p.pick.t === 'o' ? 'Over' : 'Under'} ${p.line.tot}</strong></td><td>${res(g.t)}</td></tr>` : ''}</tbody></table><p class="sub">Locked ${new Date(p.ts).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, before the game started.</p>`;
+  const nm = (s) => esc(s === 'h' ? p.h : p.a), g = e.done && e.home.score != null ? gradePick({ ...p, res: { hs: e.home.score, as: e.away.score } }) : {}, f = p.fc?.p ?? p.model.p;
+  const lean = [p.pick.s ? `${nm(p.pick.s)} ${line(p.pick.s === 'h' ? p.line.sp : -p.line.sp)} ${tagOf(g.s)}` : '', p.pick.t ? `${p.pick.t === 'o' ? 'Over' : 'Under'} ${p.line.tot} ${tagOf(g.t)}` : ''].filter(Boolean);
+  return `<div class="call"><b>${nm(p.pick.w)} to win</b><span>${pct(p.pick.w === 'h' ? f : 1 - f)}</span>${tagOf(g.w)}</div>${lean.length ? `<p class="sub">Test leans: ${lean.join(', ')}</p>` : ''}<p class="sub">Locked ${new Date(p.ts).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, before the game started.</p>`;
 }
 
 /* ------------------------------------------------------------------ props */
@@ -175,65 +181,68 @@ function recRow(name, r, vig) {
 }
 const place = () => main.querySelectorAll('[data-l]').forEach((x) => { x.style.left = x.dataset.l + '%'; if (x.dataset.w) x.style.width = x.dataset.w + '%'; }), spans = () => main.querySelectorAll('[data-span]').forEach((x) => { x.style.gridColumn = '1/-1'; });
 
+const tile = (k, v, t) => `<div class="tile"><small>${k}</small><b>${v}</b><small>${t}</small></div>`, ENOUGH = 250;
+const p1 = (x) => (100 * x).toFixed(1) + '%';
+// The one-line answer. "Better" needs 250+ games and the whole 95% range on one side of zero.
+const against = (v, g, who) => (!v ? 'No games graded yet.' : v.n < ENOUGH ? `Too early to judge: ${v.n} of ${ENOUGH} games.` : g.hi < 0 ? `${who} has been more accurate than the sportsbook so far.` : g.lo > 0 ? `${who} has been less accurate than the sportsbook so far.` : `${who} is tied with the sportsbook so far.`);
 async function showRecord() {
-  clearTimeout(S.timer); const seq = ++S.seq; main.innerHTML = `<h2>Record</h2>${skeleton()}`;
-  const [bk, bt] = await Promise.allSettled([load('picks.json'), load('backtest.json')]); if (seq !== S.seq) return;
-  const all = bk.value?.picks || [], ps = all.filter((p) => S.rec === 'all' || p.l === S.rec), s = summarize(ps), wait = ps.filter((p) => !p.res).length;
-  const started = all.length ? new Date(all[0].ts).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : null;
-  let h = `<div class="row" role="group" aria-label="League">${[['all', 'All'], ...Object.entries(LEAGUES).map(([k, c]) => [k, c.name])].map(([k, n]) => `<button class="chip" data-rec="${k}" aria-pressed="${k === S.rec}">${n}</button>`).join('')}</div>`;
-  const upd = bk.value?.updated ? new Date(bk.value.updated) : null, stale = !upd || Date.now() - upd > 2 * 3600000;
-  h += `<div class="card"><p><b>Reporting: ${stale ? 'behind' : 'on'}</b> — an hourly job on GitHub locks picks before games and grades finals, even when this site and your phone are off.</p><p class="sub">${upd ? `Last report ${esc(upd.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}. ` : 'No report on file yet. '}${all.length} picks locked, ${all.filter((p) => p.res).length} graded, ${all.filter((p) => !p.res).length} waiting.${stale ? ' If this stays behind, the hourly job needs attention in GitHub Actions.' : ''}</p></div><h2>Live record</h2>`;
+  clearTimeout(S.timer); const seq = ++S.seq; main.innerHTML = skeleton(); delete once['picks.json']; delete once['blend.json'];
+  const [bk, bt, bl] = await Promise.allSettled([load('picks.json'), load('backtest.json'), load('blend.json')]); if (seq !== S.seq) return;
+  const all = bk.value?.picks || [], ps = all.filter((p) => S.rec === 'all' || p.l === S.rec), s = summarize(ps), wait = ps.filter((p) => !p.res), v = s.vs;
+  const upd = bk.value?.updated ? Date.parse(bk.value.updated) : null, late = !upd || Date.now() - upd > 3 * 3600000, day = (bk.value?.runs || []).filter((t) => t > Date.now() / 60000 - 1440).length;
+  const mins = upd ? Math.max(0, Math.round((Date.now() - upd) / 60000)) : 0, ago = mins < 90 ? `${mins} min ago` : mins < 2880 ? `${Math.round(mins / 60)} hours ago` : `${Math.round(mins / 1440)} days ago`;
+  let h = `<p id="live" class="${late ? 'late' : 'on'}">${upd ? `${late ? 'Recorder is late' : 'Recording 24/7'}. Last report ${ago}` : 'No report on file yet'}</p>
+  <div class="row" role="group" aria-label="League">${[['all', 'All'], ...Object.entries(LEAGUES).map(([k, c]) => [k, c.name])].map(([k, n]) => `<button class="chip" data-rec="${k}" aria-pressed="${k === S.rec}">${n}</button>`).join('')}</div>`;
   if (bk.status === 'rejected') h += '<div class="card msg"><p><b>The record didn’t load.</b></p><button class="chip" data-retry>Try again</button></div>';
-  else if (!s.n) h += `<div class="card msg"><p><b>No graded picks yet.</b></p><p>${wait ? `${wait} picks are locked and waiting on results. They grade automatically after the finals, no need to open this page.` : 'Picks are locked before each game by the hourly job, then graded here.'}</p>${wait ? `<div class="wide"><table class="data"><thead><tr><th>Locked pick</th><th>Starts</th></tr></thead><tbody>${ps.filter((p) => !p.res).map((p) => `<tr><td>${esc(p.a)} at ${esc(p.h)} (${esc(LEAGUES[p.l].name)})</td><td>${esc(new Date(p.ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
   else {
-    h += `<div class="card">${recRow('Winners', s.w)}${recRow('Spreads', s.s, 1)}${recRow('Totals', s.t, 1)}<p class="sub">Every pick since ${esc(started)}, ${s.n} games graded, ${wait} waiting. Gold mark: 52.4%, what you need to break even at standard −110 prices.</p></div>`;
-    h += `<h2>Are the win chances honest?</h2><div class="card">${s.vsMarket ? `<p>Brier score, lower is better: model <b>${s.vsMarket.model.toFixed(3)}</b>, sportsbook <b>${s.vsMarket.market.toFixed(3)}</b>, coin flip 0.250. Log loss, lower is better: model <b>${s.vsMarket.logLossModel.toFixed(3)}</b>, sportsbook <b>${s.vsMarket.logLossMarket.toFixed(3)}</b>. ${s.vsMarket.n} games, ${sampleLabel(s.vsMarket.n).toLowerCase()}.</p>${s.clv?.s || s.clv?.t ? `<p>Closing-line value (did the market move toward the locked pick?): ${[s.clv.s ? `spreads ${s.clv.s.avg >= 0 ? '+' : ''}${s.clv.s.avg.toFixed(2)} pts avg, beat the close ${pct(s.clv.s.beat)} of ${s.clv.s.n}` : '', s.clv.t ? `totals ${s.clv.t.avg >= 0 ? '+' : ''}${s.clv.t.avg.toFixed(2)} pts avg, beat the close ${pct(s.clv.t.beat)} of ${s.clv.t.n}` : ''].filter(Boolean).join('; ')}. Sustained positive CLV over 250+ picks is the first real evidence of an edge; negative CLV means no edge however the win-loss record looks.</p>` : ''}` : `<p>Brier score, lower is better: model <b>${s.brier.toFixed(3)}</b>, coin flip 0.250.</p>`}${calTable(s.cal)}</div>`;
-    const nT = s.over + s.under, lop = nT >= 20 && Math.max(s.over, s.under) / nT > 0.7;
-    h += `<h2>Is it leaning one way?</h2><div class="card"><p>${s.over} Over and ${s.under} Under. On average the model’s total is ${Math.abs(s.avgTotGap).toFixed(1)} points ${s.avgTotGap < 0 ? 'below' : 'above'} the line.</p>${lop ? '<p class="note">This is lopsided. The totals are probably biased again.</p>' : ''}</div>`;
-    const pr = ps.flatMap((p) => (p.props || []).filter((q) => q.y != null)); 
-    if (pr.length) { const c = pr.filter((q) => Math.max(q.p, 1 - q.p) >= 0.56), w = c.filter((q) => (q.p >= 0.5) === (q.y > q.ln)).length; h += `<h2>Player points props</h2><div class="card">${recRow('Yes or No', { W: w, L: c.length - w, P: 0 }, 1)}<p class="sub">NBA points only. Toss-ups are not counted. ${pr.length - c.length} skipped.</p></div>`; }
-    h += factorRecord(ps);
-    h += `<h2>Latest results</h2><div class="card wide"><table class="data"><thead><tr><th>Game</th><th>Winner</th><th>Spread</th><th>Total</th></tr></thead><tbody>${ps.filter((p) => p.res).slice(-25).reverse().map((p) => { const g = gradePick(p), t = (x) => ({ W: 'Won', L: 'Lost', P: 'Push' })[x] || 'No line'; return `<tr><td>${esc(p.a)} ${p.res.as}, ${esc(p.h)} ${p.res.hs}</td><td>${t(g.w)}</td><td>${t(g.s)}</td><td>${t(g.t)}</td></tr>`; }).join('')}</tbody></table></div>`;
+    h += `<section class="card"><h2>How accurate is it?</h2><p class="answer">${against(v, v?.gapFc, 'The forecast')}</p>
+    <div class="tiles">${tile('Winners right', s.w.W + s.w.L ? p1(s.w.W / (s.w.W + s.w.L)) : '–', v ? `sportsbook ${p1(v.accBook)}` : 'none graded yet')}${tile('Games graded', s.n, `${wait.length} locked and waiting`)}${tile('Reports, last 24 hours', day || (upd && !late ? 1 : 0), 'of 24')}</div>
+    ${v ? `<table class="data"><thead><tr><th>${v.n} games with a line</th><th>Winners</th><th>Brier</th></tr></thead><tbody>${[['Forecast', v.accFc, v.fc], ['Model on its own', v.accModel, v.model], ['Sportsbook', v.accBook, v.book]].map(([n, a, b]) => `<tr><td>${n}</td><td>${p1(a)}</td><td>${b.toFixed(3)}</td></tr>`).join('')}</tbody></table><p class="sub">Brier score measures how honest the percentages are. Lower is better, a coin flip is 0.250.</p>
+    <details><summary>When it says 70%, is it right 70% of the time?</summary><div>${calTable(s.cal)}</div></details>` : ''}
+    ${s.n ? `<details><summary>Latest results</summary><div class="wide"><table class="data"><thead><tr><th>Game</th><th>Winner</th><th>Spread lean</th><th>Total lean</th></tr></thead><tbody>${ps.filter((p) => p.res).slice(-25).reverse().map((p) => { const g = gradePick(p); return `<tr><td>${esc(p.a)} ${p.res.as}, ${esc(p.h)} ${p.res.hs}</td><td>${tagOf(g.w)}</td><td>${tagOf(g.s) || '–'}</td><td>${tagOf(g.t) || '–'}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
+    ${wait.length ? `<details${s.n ? '' : ' open'}><summary>Locked and waiting</summary><div class="wide"><table class="data"><tbody>${wait.map((p) => { const f = p.fc?.p ?? p.model.p; return `<tr><td>${esc(p.a)} at ${esc(p.h)}</td><td>${esc(p.pick.w === 'h' ? p.h : p.a)} ${pct(p.pick.w === 'h' ? f : 1 - f)}</td><td>${esc(new Date(p.ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
+    <p class="sub">A job on GitHub runs every hour with nobody watching. It locks each pick before the game, grades the final, and every change is a public commit.</p></section>`;
+    h += `<section class="card"><h2>Does our model beat the line?</h2><p class="answer">${v && v.n >= ENOUGH && v.gapModel.hi < 0 ? 'Our model has been more accurate than the sportsbook so far. That is not yet proof of profit.' : 'No proven edge. Do not bet real money on this.'}</p><p>These leans are a test, not picks. 52.4% wins is needed to break even.</p>
+    ${recRow('Spreads', s.s, 1)}${recRow('Totals', s.t, 1)}${recRow('Bad-weather Unders', s.trial, 1)}
+    ${s.clv.s || s.clv.t ? `<p class="sub">After a lean was locked, the line moved its way by ${[s.clv.s ? `${sign(s.clv.s.avg)} points on spreads (${s.clv.s.n})` : '', s.clv.t ? `${sign(s.clv.t.avg)} points on totals (${s.clv.t.n})` : ''].filter(Boolean).join(' and ')}. Staying above zero over ${ENOUGH}+ games would be the first real sign of an edge.</p>` : ''}
+    ${learned(bl.value)}${factorRecord(ps)}${propRecord(ps)}</section>`;
   }
-  h += `<h2>Old model, Christmas 2026</h2><div class="card"><p>5-3 winners, 2-6 spreads, 3-5 totals.</p><p class="sub">As first reported. Not verified and not counted above. The individual picks are not on file, and the totals record may have been graded wrong.</p></div>`;
-  if (!s.n) h += factorRecord([]);
-  if (bt.value?.season) h += seasonReplay(bt.value.season);
-  if (bt.value) h += backtest(bt.value);
+  if (bt.value) h += past(bt.value);
   main.innerHTML = h; place(); spans();
+}
+function learned(b) {
+  const L = Object.entries(b?.leagues || {}).filter(([k]) => S.rec === 'all' || S.rec === k); if (!L.length) return '';
+  return `<details><summary>What the hourly learning has found</summary><div><p>Every hour the job replays this season and asks how far the forecast should move from the sportsbook toward the model.</p><div class="wide"><table class="data"><thead><tr><th>League</th><th>Say given to the model</th><th>Brier: line</th><th>Model</th><th>Forecast</th></tr></thead><tbody>${L.map(([k, x]) => `<tr><td>${LEAGUES[k].name}<br><span class="sub">${x.n} games</span></td><td>${p1(x.w)}</td><td>${x.line.toFixed(3)}</td><td>${x.model.toFixed(3)}</td><td>${x.forecast.toFixed(3)}</td></tr>`).join('')}</tbody></table></div><p class="sub">Zero means the model has added nothing the sportsbook did not already know. The replay knows who really played, which helps the model a little.</p></div></details>`;
+}
+function propRecord(ps) {
+  const pr = ps.flatMap((p) => (p.props || []).filter((q) => q.y != null)); if (!pr.length) return '';
+  const c = pr.filter((q) => Math.max(q.p, 1 - q.p) >= 0.56), w = c.filter((q) => (q.p >= 0.5) === (q.y > q.ln)).length;
+  return `<details><summary>NBA points props</summary><div>${recRow('Yes or No', { W: w, L: c.length - w, P: 0 }, 1)}<p class="sub">Toss-ups are not counted. ${pr.length - c.length} skipped.</p></div></details>`;
 }
 function factorRecord(ps) {
   const F = gradeFactors(ps), st = gradeStatuses(ps), all = ['nba:scorers', 'nba:b2b', 'nba:trade', 'nfl:qb', 'nfl:regulars', 'nfl:wind', 'nfl:wet', 'cfb:qb'].filter((k) => S.rec === 'all' || k.startsWith(S.rec));
-  return `<h2>Is each adjustment helping?</h2><div class="card"><p>For every graded game an adjustment touched: was the projection closer with it than without it?</p><div class="wide"><table class="data"><thead><tr><th>Adjustment</th><th>Closer with it</th><th>Verdict</th></tr></thead><tbody>${all.map((k) => { const g = F[k], [l, f] = k.split(':'); return `<tr><td>${FACTOR_NAMES[f]}<br><span class="sub">${LEAGUES[l].name}</span></td><td>${g ? `${g.helped} of ${g.n}` : 'None yet'}</td><td>${verdict(g)}</td></tr>`; }).join('')}</tbody></table></div><p class="sub">Unproven until ${NEED} graded games and a clear result either way.</p></div>
-  ${st.length ? `<h2>Do listed players play?</h2><div class="card"><div class="wide"><table class="data"><thead><tr><th>Status</th><th>Model assumed</th><th>Really played</th><th>Players</th></tr></thead><tbody>${st.map((x) => `<tr><td>${LEAGUES[x.league].name}, ${esc(x.status.toLowerCase())}</td><td>${pct(x.assumed)}</td><td>${pct(x.played)}</td><td>${x.n}</td></tr>`).join('')}</tbody></table></div><p class="sub">The NBA numbers are guesses until this table says otherwise.</p></div>` : ''}`;
+  return `<details><summary>Is each adjustment helping?</summary><div><p>For every graded game an adjustment touched: was the projection closer with it than without it?</p><div class="wide"><table class="data"><thead><tr><th>Adjustment</th><th>Closer with it</th><th>Verdict</th></tr></thead><tbody>${all.map((k) => { const g = F[k], [l, f] = k.split(':'); return `<tr><td>${FACTOR_NAMES[f]}<br><span class="sub">${LEAGUES[l].name}</span></td><td>${g ? `${g.helped} of ${g.n}` : 'None yet'}</td><td>${verdict(g)}</td></tr>`; }).join('')}</tbody></table></div><p class="sub">Unproven until ${NEED} graded games and a clear result either way.</p></div></details>
+  ${st.length ? `<details><summary>Do listed players play?</summary><div><div class="wide"><table class="data"><thead><tr><th>Status</th><th>Model assumed</th><th>Really played</th><th>Players</th></tr></thead><tbody>${st.map((x) => `<tr><td>${LEAGUES[x.league].name}, ${esc(x.status.toLowerCase())}</td><td>${pct(x.assumed)}</td><td>${pct(x.played)}</td><td>${x.n}</td></tr>`).join('')}</tbody></table></div><p class="sub">The NBA numbers are guesses until this table says otherwise.</p></div></details>` : ''}`;
 }
-const calTable = (c) => `<table class="data"><thead><tr><th>Model said</th><th>Actually won</th><th>Games</th></tr></thead><tbody>${c.map((b) => `<tr><td>${pct(b.lo)} to ${pct(b.lo + 0.1)}</td><td>${b.n ? pct(b.hit) : 'None yet'}</td><td>${b.n}</td></tr>`).join('')}</tbody></table>`;
+const calTable = (c) => `<table class="data"><thead><tr><th>It said</th><th>Actually right</th><th>Games</th></tr></thead><tbody>${c.map((b) => `<tr><td>${pct(b.lo)} to ${pct(b.lo + 0.1)}</td><td>${b.n ? pct(b.hit) : 'None yet'}</td><td>${b.n}</td></tr>`).join('')}</tbody></table>`;
 
-function seasonReplay(SN) {
-  const wl = (x) => x && x.w + x.l ? `${x.w}-${x.l} (${(100 * x.pct).toFixed(1)}%)` : '—';
-  const rows = ['nba', 'nfl', 'cfb'].filter((k) => SN[k] && (S.rec === 'all' || S.rec === k)).map((k) => { const x = SN[k], v = x.vsMarket; return `<tr><td>${LEAGUES[k].name}<br><span class="sub">${x.games} old games replayed</span></td><td>${(100 * x.winner.hit).toFixed(1)}%</td><td>${v ? wl(v.spread.all) : '—'}</td><td>${v ? wl(v.total.all) : '—'}</td><td>${v ? `${(100 * v.modelWinner).toFixed(1)}% / ${(100 * v.marketWinner).toFixed(1)}%` : '—'}</td></tr>`; }).join('');
-  return rows ? `<h2>Old games scrubbed: this-season replay</h2><div class="card"><p>Every finished game this season, replayed in order using only earlier results, then graded. This is a backtest, not live picks — it knows who actually played and the actual weather, so it flatters the model. Kept separate from the live record above.</p><div class="wide"><table class="data"><thead><tr><th>League</th><th>Winners</th><th>Spreads vs line</th><th>Totals vs line</th><th>Winners, model / sportsbook</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note">52.4% is break-even at standard −110 prices. Spreads and totals here are around a coin flip — no proven edge. Replay ran ${esc(SN.ran || '')}, model ${esc(SN.version || '')}.</p></div>` : '';
-}
-function backtest(b) {
-  const H = b.history; if (!H) return '';
-  const N0 = H.nba.vsMarket; const wl = (x) => `${x.w}-${x.l} (${(100 * x.pct).toFixed(1)}%)`, mk = (k) => { const v = H[k].vsMarket; return `<tr><td>${LEAGUES[k].name}<br><span class="sub">${H[k].seasons}</span></td><td>${wl(v.spread.all)}</td><td>${wl(v.total.all)}</td><td>${(100 * v.modelWinner).toFixed(1)}% / ${(100 * v.marketWinner).toFixed(1)}%</td></tr>`; };
-  const N = H.nba;
-  return `<h2>Backtest on past seasons</h2><div class="card"><p>The same model run on old games, using only earlier results. It gets some help real picks don’t: it knows which scorers and quarterbacks ended up playing, and the actual weather instead of a forecast. Kept separate from the live record.</p>
-  <div class="wide"><table class="data"><thead><tr><th>League</th><th>Spreads</th><th>Totals</th><th>Winners, model / sportsbook</th></tr></thead><tbody>${mk('nfl')}${mk('cfb')}${N0 ? mk('nba') : ''}</tbody></table></div>
-  <p class="note">Spreads and totals are coin flips against the closing line. The sportsbook picks winners better than this model does.</p></div>
-  <h2>The totals fix</h2><div class="card"><p>NBA, ${N.games.toLocaleString('en-US')} games that were not used to build the fix.</p><div class="wide"><table class="data"><thead><tr><th>Rule for missing scorers</th><th>Totals too low by</th><th>Typical miss</th></tr></thead><tbody>
-  ${[['Old: full average, 10 point cap (rebuilt)', N.v1Rebuilt], ['Half of the old rule', N.halfDock], ['New rule', N.model]].map(([n, x]) => `<tr><td>${n}</td><td>${x.totalBias < 0 ? f1(-x.totalBias) + ' points' : `None (${f1(x.totalBias)} high)`}</td><td>${f1(x.totalMiss)} points</td></tr>`).join('')}</tbody></table></div><p class="sub">The new rule removes a bias. It has not been shown to beat the sportsbook.</p></div>`;
+function past(b) {
+  const wl = (x) => (x && x.w + x.l ? `${x.w}-${x.l}<br><span class="sub">${p1(x.pct)}</span>` : '–'), row = (n, t, v) => `<tr><td>${n}<br><span class="sub">${t}</span></td><td>${p1(v.modelWinner)}</td><td>${p1(v.marketWinner)}</td><td>${wl(v.spread.all)}</td><td>${wl(v.total.all)}</td></tr>`;
+  const rows = ['nfl', 'cfb', 'nba'].filter((k) => S.rec === 'all' || S.rec === k).flatMap((k) => [b.history?.[k]?.vsMarket && row(LEAGUES[k].name, esc(b.history[k].seasons || 'past seasons'), b.history[k].vsMarket), b.season?.[k]?.vsMarket && row(LEAGUES[k].name, 'this season, replayed', b.season[k].vsMarket)]).filter(Boolean).join('');
+  return rows ? `<section class="card"><h2>Our model on old games</h2><p>The sportsbook picks winners better, and spreads and totals land near a coin flip.</p><details><summary>See the numbers</summary><div class="wide"><table class="data"><thead><tr><th>League</th><th>Winners, model</th><th>Winners, book</th><th>Spreads</th><th>Totals</th></tr></thead><tbody>${rows}</tbody></table></div><p class="sub">Each game used only earlier results. The model gets help here that live picks don’t: it knows who really played. Not part of the live record.</p></details></section>` : '';
 }
 
 /* ----------------------------------------------------------------- method */
 function showMethod() {
   clearTimeout(S.timer); S.seq++;
-  main.innerHTML = `<div class="prose"><h2>How a pick is made</h2><p>Each team gets an offense and a defense rating from this season’s scores. Recent games count more, and who they played is accounted for. The two ratings plus home advantage give a projected score.</p><p>Then a short list of adjustments moves that number. Open “Why these numbers” on any game to see each one on its own line. The pick is whichever side of the sportsbook line the projection lands on.</p></div>
-  <h2>What was tested</h2><p class="sub">Each idea was fitted on older seasons and had to work again on newer ones. If it didn’t, it was left out.</p><div id="tests"><div class="card"><div class="sk"></div><div class="sk"></div></div></div>
-  <div class="prose"><h2>What the labels mean</h2><ul><li><b>Toss-up:</b> the model is close to the line or to 50%. It has no opinion.</li><li><b>Lean:</b> the model disagrees with the line. In testing, leans on spreads and totals won about half the time.</li><li><b>Big gap:</b> a large disagreement. Usually the model is missing news.</li><li><b>Favored:</b> winner picks at 68% or higher. These have won about as often as the model says, but the sportsbook knows it too.</li><li><b>Low or Medium confidence:</b> props. There is no High, because nothing here has earned it.</li><li><b>Unproven:</b> an adjustment that passed on past seasons but has not been confirmed on live picks yet.</li><li><b>No bet / Paper only:</b> spread and total picks show a cover chance after shrinking the model toward the sportsbook line, against the 52.4% break-even at standard −110 prices. In backtests these picks hit about 48–52%, below break-even, so nothing here is a proven bet. A pick only earns a second look after 250+ live graded picks with positive closing-line value on the Record page. Doubling down after losses does not change the odds; it only changes how fast the bankroll can hit zero.</li></ul>
-  <h2>How grading works</h2><p>A daily job saves each pick before the game starts. After that the pick can’t change. Results are graded against the line that was showing when the pick was locked, and every change is public in the site’s GitHub history.</p><p class="sub">Model version ${MODEL_VERSION}</p></div>`;
+  main.innerHTML = `<div class="prose"><h2>How a forecast is made</h2><p>It starts from the sportsbook’s line, because the sportsbook has been more accurate than our model in every league.</p><p>Our own model then gets a say only if it has earned one. Every hour a job replays the season and works out how much moving toward the model would have helped. Right now that is close to zero.</p><p>The model itself rates each team’s offense and defense from this season’s scores, then adjusts for injuries, rest, trades and NFL weather. Open “Why the model says that” on any game to see each step.</p>
+  <h2>Why there are no spread or total picks</h2><p>On past seasons they won about half the time, and 52.4% is needed at standard −110 prices. The leans are still locked and graded on the Record page. If they beat the closing line over 250+ games, that changes.</p><p>Doubling down after losses does not change the odds. It only changes how fast the money can run out.</p>
+  <h2>How grading works</h2><p>A job on GitHub runs every hour, day and night. It saves each forecast before the game starts, after which it can’t change, and grades it from the final score. Every change is public in the site’s GitHub history.</p><p class="sub">An older version was reported at 5-3 on winners, 2-6 on spreads and 3-5 on totals over Christmas 2026. Those picks are not on file, so they are not verified or counted.</p></div>
+  <details class="card"><summary>Everything that was tested</summary><p class="sub">Each idea was fitted on older seasons and had to work again on newer ones.</p><div id="tests"><div class="sk"></div><div class="sk"></div></div></details>
+  <p class="sub ver">Version ${MODEL_VERSION}</p>`;
   load('factors.json').then((F) => {
     const box = $('#tests'); if (!box) return; const t = (rows) => `<div class="wide"><table class="data"><tbody>${rows.map((x) => `<tr><td><b>${esc(x.name)}</b><br><span class="sub">${esc(x.league)}</span></td><td>${esc(x.text)}</td></tr>`).join('')}</tbody></table></div>`;
-    box.innerHTML = `<div class="card"><h3>In the model</h3>${t(F.in)}</div><div class="card"><h3>Left out: no reliable signal</h3>${t(F.out)}</div><div class="card"><h3>Left out: could not be tested</h3>${t(F.untested)}</div>`;
+    box.innerHTML = `<h3>In the model</h3>${t(F.in)}<h3>Left out: no reliable signal</h3>${t(F.out)}<h3>Left out: could not be tested</h3>${t(F.untested)}`;
   }).catch(() => { const box = $('#tests'); if (box) box.innerHTML = '<div class="card msg"><p>The test results didn’t load.</p></div>'; });
 }
 

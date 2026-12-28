@@ -2,7 +2,7 @@
 // The browser, the daily GitHub Action and the backtest all import THIS file,
 // so the numbers that get backtested are the numbers that get published.
 
-export const MODEL_VERSION = '2.1.0';
+export const MODEL_VERSION = '3.0.0';
 
 /* ------------------------------------------------------------------ config */
 // halfLife / ridge  how fast old games fade / how hard small samples shrink
@@ -276,34 +276,37 @@ export function noVig(home, away) { const h = implied(home), a = implied(away); 
 // carry the actual spread/total odds, so -110 is an explicit assumption, and
 // every verdict below is paper-only until live results prove otherwise.
 export const BREAK_EVEN = 110 / 210;               // 52.38%
-// The line already contains most of what the model knows: in backtests the
-// sportsbook's margin/total miss is smaller than the model's in every league
-// (docs/BACKTEST.md), and raw model-vs-line gaps hit only ~51% on spreads and
-// ~48-51% on totals, below break-even. So a gap is shrunk toward the market
-// before it becomes a cover probability. 0.4 is a conservative prior anchor,
-// NOT a fitted edge; refit it walk-forward once 250+ live picks with closing
-// lines are graded, and only then reconsider any 'bet' verdict.
-export const MARKET_SHRINK = 0.4;
-export function coverProb(gap, sd) { return Phi(MARKET_SHRINK * Math.abs(gap) / sd); }
-export function betVerdict(pCover, label) {
-  if (label === 'Big gap') return 'No bet — big gap usually means missing news';
-  if (pCover == null || pCover < BREAK_EVEN + 0.03) return 'No bet — under break-even after shrinking to the market';
-  return 'Paper only — no proven edge yet';
+
+/* ---------------------------------------- the forecast starts from the line */
+// The sportsbook has been closer than this model in all three leagues, so the
+// published chance starts from the line and moves toward the model by a weight.
+// The weight is relearned every hour from finished games (scripts/blend.mjs),
+// starts at zero and has to be earned. No line: the model stands alone.
+export const SD_LINE = { nba: 13.8, nfl: 12.8, cfb: 15.5 };
+export function invPhi(p) { let lo = -6, hi = 6; for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; Phi(m) < p ? (lo = m) : (hi = m); } return (lo + hi) / 2; }
+export function forecast(league, m, line, blend) {
+  const sd = SD_LINE[league], w = clamp(blend?.leagues?.[league]?.w || 0, 0, 0.4), nv = line ? noVig(line.hml, line.aml) : null;
+  const book = nv ?? (line?.sp == null ? null : Phi(-line.sp / sd));
+  if (book == null) return { margin: m.margin, total: line?.tot ?? m.total, p: m.pHome, book: null, w: 1 };
+  const lm = line.sp == null ? invPhi(book) * sd : -line.sp, move = w * (m.margin - lm);
+  return { margin: lm + move, total: line.tot ?? m.total, p: w ? Phi(invPhi(book) + move / sd) : book, book, w };
 }
 
 // line: {sp: home spread, tot, hml, aml}, any may be null.
-export function makePicks(league, m, line) {
-  const cfg = LEAGUES[league], out = {};
-  out.w = { side: m.margin >= 0 ? 'h' : 'a', p: m.margin >= 0 ? m.pHome : 1 - m.pHome, mkt: line ? noVig(line.hml, line.aml) : null };
+// w is the call people see. s and t are the raw model's leans: they are locked and
+// graded as a test, never shown as picks, because leans like these have won about
+// half the time (docs/BACKTEST.md) and 52.4% is needed.
+// NBA totals are not tracked: they did worse than a coin flip on past seasons.
+// One lead is on trial: NFL Unders in bad weather.
+export const badWeather = (wx) => !!wx && !wx.indoor && (wx.wind >= 15 || !!wx.wet);
+export function makePicks(league, m, line, fc = forecast(league, m, line), wx = null) {
+  const cfg = LEAGUES[league], out = {}, h = fc.p >= 0.5;
+  out.w = { side: h ? 'h' : 'a', p: h ? fc.p : 1 - fc.p, mkt: fc.book };
   out.w.label = out.w.p < 0.55 ? 'Toss-up' : out.w.p < 0.68 ? 'Lean' : 'Favored';
-  const gapPick = (gap, pos, neg, sd) => {
-    if (Math.abs(gap) < 0.05) return null;
-    const label = Math.abs(gap) < cfg.gapSmall ? 'Toss-up' : Math.abs(gap) >= cfg.gapBig ? 'Big gap' : 'Lean';
-    const pCover = coverProb(gap, sd);
-    return { side: gap > 0 ? pos : neg, gap: Math.abs(gap), label, pCover, breakEven: BREAK_EVEN, edge: pCover - BREAK_EVEN, verdict: betVerdict(pCover, label) };
-  };
-  out.s = line?.sp == null ? null : gapPick(m.margin + line.sp, 'h', 'a', cfg.sdMargin);
-  out.t = line?.tot == null ? null : gapPick(m.total - line.tot, 'o', 'u', cfg.sdTotal);
+  const lean = (gap, pos, neg) => (Math.abs(gap) < 0.05 ? null : { side: gap > 0 ? pos : neg, gap: Math.abs(gap), label: Math.abs(gap) < cfg.gapSmall ? 'Toss-up' : Math.abs(gap) >= cfg.gapBig ? 'Big gap' : 'Lean' });
+  out.s = line?.sp == null ? null : lean(m.margin + line.sp, 'h', 'a');
+  out.t = line?.tot == null || league === 'nba' ? null : lean(m.total - line.tot, 'o', 'u');
+  if (out.t && league === 'nfl' && out.t.side === 'u' && badWeather(wx)) out.t.trial = 1;
   return out;
 }
 
@@ -340,33 +343,29 @@ export function wilson(w, n, z = 1.96) {
 }
 export function sampleLabel(n) { return n < 30 ? 'Too few to judge' : n < 250 ? 'Early' : 'Usable sample'; }
 
+// Mean with a 95% range.
+export function meanCI(a) { const n = a.length; if (!n) return null; const m = a.reduce((x, y) => x + y, 0) / n, sd = Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / Math.max(1, n - 1)), e = 1.96 * sd / Math.sqrt(n); return { n, avg: m, lo: m - e, hi: m + e }; }
+// Winners, Brier and calibration use the published forecast. The model on its own is
+// scored next to it, on the same games, so it is clear whether the model adds anything.
 export function summarize(picks) {
-  const rec = () => ({ W: 0, L: 0, P: 0 }), out = { n: 0, w: rec(), s: rec(), t: rec(), over: 0, under: 0, totGap: 0, totGapN: 0 };
-  const cal = Array.from({ length: 5 }, () => ({ n: 0, p: 0, y: 0 })); let br = 0, bn = 0, bm = 0, bmM = 0, mn = 0;
-  let ll = 0, llM = 0; const clv = { s: [], t: [] };
-  const logLoss = (p, y) => { const q = clamp(p, 0.01, 0.99); return -(y ? Math.log(q) : Math.log(1 - q)); };
+  const rec = () => ({ W: 0, L: 0, P: 0 }), out = { n: 0, w: rec(), s: rec(), t: rec(), trial: rec() }, B = { fc: [], model: [], book: [] };
+  const cal = Array.from({ length: 5 }, () => ({ n: 0, p: 0, y: 0 })), clv = { s: [], t: [] }; let hitB = 0, hitM = 0, hitF = 0;
   for (const p of picks) {
-    if (p.pick.t) { p.pick.t === 'o' ? out.over++ : out.under++; }
-    if (p.line.tot != null) { out.totGap += p.model.t - p.line.tot; out.totGapN++; }
     const g = gradePick(p); if (!g) continue;
     out.n++; for (const k of ['w', 's', 't']) if (g[k]) out[k][g[k]]++;
-    if (g.w === 'P') continue;
-    const y = p.res.hs > p.res.as ? 1 : 0, ph = p.model.p; br += (ph - y) ** 2; bn++;
-    if (p.line.ph != null) { bm += (p.line.ph - y) ** 2; bmM += (ph - y) ** 2; mn++; ll += logLoss(ph, y); llM += logLoss(p.line.ph, y); }
-    // Closing-line value, in points, in the pick's direction. Positive means
-    // the market moved toward the locked pick after it was locked — the
-    // standard early evidence for or against a real edge, win or lose.
+    if (p.trial && g.t) out.trial[g.t]++;
+    // Closing-line value, in points: did the line move toward the lean after it was locked?
     if (p.close && p.pick.s && p.line.sp != null && p.close.sp != null) clv.s.push(p.pick.s === 'h' ? p.line.sp - p.close.sp : p.close.sp - p.line.sp);
     if (p.close && p.pick.t && p.line.tot != null && p.close.tot != null) clv.t.push(p.pick.t === 'o' ? p.close.tot - p.line.tot : p.line.tot - p.close.tot);
-    const c = Math.max(ph, 1 - ph), hit = (ph >= 0.5) === (y === 1) ? 1 : 0, b = cal[Math.min(4, Math.floor((c - 0.5) * 10))];
-    b.n++; b.p += c; b.y += hit;
+    if (g.w === 'P') continue;
+    const y = p.res.hs > p.res.as ? 1 : 0, f = p.fc?.p ?? p.model.p, c = Math.max(f, 1 - f), b = cal[Math.min(4, Math.floor((c - 0.5) * 10))], ok = (q) => +((q >= 0.5) === (y === 1));
+    b.n++; b.p += c; b.y += ok(f);
+    if (p.line.ph != null) { B.fc.push((f - y) ** 2); B.model.push((p.model.p - y) ** 2); B.book.push((p.line.ph - y) ** 2); hitF += ok(f); hitM += ok(p.model.p); hitB += ok(p.line.ph); }
   }
-  out.brier = bn ? br / bn : null; out.brierN = bn;
-  out.vsMarket = mn ? { n: mn, model: bmM / mn, market: bm / mn, logLossModel: ll / mn, logLossMarket: llM / mn } : null;
-  const clvSum = (a) => a.length ? { n: a.length, avg: a.reduce((x, y) => x + y, 0) / a.length, beat: a.filter((x) => x > 0).length / a.length } : null;
-  out.clv = { s: clvSum(clv.s), t: clvSum(clv.t) };
-  out.cal = cal.map((b, i) => ({ lo: 0.5 + i / 10, hi: 0.6 + i / 10, n: b.n, said: b.n ? b.p / b.n : null, hit: b.n ? b.y / b.n : null }));
-  out.avgTotGap = out.totGapN ? out.totGap / out.totGapN : null;
+  const n = B.fc.length, avg = (a) => a.reduce((x, y) => x + y, 0) / n;
+  out.vs = n ? { n, fc: avg(B.fc), model: avg(B.model), book: avg(B.book), accFc: hitF / n, accModel: hitM / n, accBook: hitB / n, gapFc: meanCI(B.fc.map((x, i) => x - B.book[i])), gapModel: meanCI(B.model.map((x, i) => x - B.book[i])) } : null;
+  const c = (a) => (a.length ? { ...meanCI(a), beat: a.filter((x) => x > 0).length / a.length } : null); out.clv = { s: c(clv.s), t: c(clv.t) };
+  out.cal = cal.map((b, i) => ({ lo: 0.5 + i / 10, n: b.n, said: b.n ? b.p / b.n : null, hit: b.n ? b.y / b.n : null }));
   return out;
 }
 

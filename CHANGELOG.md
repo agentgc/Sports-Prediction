@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0 (December 28, 2026): line first, always reporting
+- Forecasts start from the sportsbook line. An hourly learner decides how much the model may move it (`data/blend.json`).
+- Spreads and totals say "No pick". Leans are still locked and graded. NBA totals are no longer tracked. NFL bad-weather Unders are on trial.
+- The job runs every hour, day and night, and saves its work even when a feed fails. The Record page shows how many of the last 24 reports arrived.
+- Cleaner pages, with details folded away. Old-version sections removed.
+
 ## 2.1.1 (December 28, 2026) — honesty/calibration, no new edge claimed
 
 - Spread/total picks now show a cover chance after shrinking the model-vs-line gap toward the market (×0.4, a conservative prior anchor, not fitted), against the 52.4% break-even at assumed −110 prices, with a No bet / Paper only verdict. Backtest hit rates (spreads ~51%, totals ~48–51%) are below break-even, so nothing is presented as a proven bet.

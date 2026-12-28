@@ -23,7 +23,7 @@ export function walk(league, state, visit) {
   }
 }
 
-function availFor(g) {
+export function availFor(g) {
   if (g.box) { const on = new Set([...g.box[0], ...g.box[1]].filter((x) => typeof x === 'string')); return (id) => (on.has(id) ? null : { p: 0, status: 'Out' }); }
   if (g.qb) return (_, name) => (g.qb.includes(name) ? null : { p: 0, status: 'Out' });
   return () => null;

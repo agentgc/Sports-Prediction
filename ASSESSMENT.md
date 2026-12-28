@@ -1,27 +1,18 @@
-# Honest assessment, v2.1
+# Honest assessment, v3.0.0 (28 Dec 2026)
+**No proven edge. Do not bet real money on this.**
 
-**It is a slightly better model. It is still not a proven money-maker.**
+This season's finished games, replayed in order using only earlier results. Brier score, lower is better:
 
-## What got better
-- NFL totals improved the most: the typical miss fell from 10.65 to 10.41 points on newer seasons. Nearly all of that is weather.
-- NFL and NBA margins improved by about 0.05 points. That is real but tiny.
-- NFL injury odds were wrong and are now measured.
-- NBA trades were a real gap. v2 never docked the old team and ignored the player for his first five games on the new one.
+| League | Games | Sportsbook line | Our model | Say the model has earned |
+|---|---|---|---|---|
+| NBA | 185 | 0.2240 | 0.2290 | 4.2% |
+| NFL | 173 | 0.2041 | 0.2170 | 0% |
+| College | 577 | 0.1917 | 0.2081 | 0% |
 
-## What did not
-- **No edge over the sportsbook.** Every league's overall record is below the 52.4% break-even. The sportsbook's numbers are still closer than ours for NFL, NBA and college.
-- **NBA totals are the weakest part:** 648-717 (47.5%) against real lines. None of the new factors help them.
-- Travel, altitude and coaching changes failed. So did NFL and college rest. They are left out.
+The sportsbook is closer in all three. That is why forecasts now start from its line. It makes the percentages more accurate. It does not make them profitable, because matching the line cannot beat it.
 
-## Problems found in v2 itself
-- The commit messages say "market-anchored totals". The code does not anchor totals to the market. Lines are only used for comparison.
-- v2's own NBA scorer adjustment helps margins but does nothing measurable for totals. The NFL quarterback adjustment for totals also faded in newer seasons. Both were left as they were, since you asked for additions. They are fair candidates for removal.
-
-## Weakest points
-1. **Forecast versus recorded weather.** Tested on one, runs on the other.
-2. **NBA day-to-day is still a guess at 50%.** The job now logs every listing, so this can be fixed with real numbers in a few weeks.
-3. **College quarterbacks depend on ESPN listing them.** That list has gaps, so many absences will be missed.
-4. **The live feeds were not reachable while building this.** See the checklist.
-
-## What would change my mind
-100 or more graded games per adjustment on the Record page. The one lead worth watching is NFL Unders in bad weather.
+## Limits
+- The replay knows who really played, which helps the model a little.
+- NBA day-to-day is still treated as 50/50. The job logs every listing so this can be measured.
+- GitHub can start a job late or skip one. A pick is whatever was last saved before the game.
+- One lead is on trial: NFL Unders in bad weather.

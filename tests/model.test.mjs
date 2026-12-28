@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { LEAGUES, unpack, fitRatings, predict, scorerAdjust, qbAdjust, makePicks, gradePick, summarize, pointsProp, propLabel, noVig, keyScorers, regulars, regularsAdjust, weatherAdjust, backToBack, tradedScorers, gradeFactors, gradeStatuses, AVAILABILITY, BREAK_EVEN, coverProb, betVerdict } from '../js/model.js';
+import { LEAGUES, unpack, fitRatings, predict, scorerAdjust, qbAdjust, makePicks, gradePick, summarize, pointsProp, propLabel, noVig, keyScorers, regulars, regularsAdjust, weatherAdjust, backToBack, tradedScorers, gradeFactors, gradeStatuses, AVAILABILITY, BREAK_EVEN, forecast, invPhi, Phi, badWeather } from '../js/model.js';
 import { atKickoff, forecasts, forecastURL, STADIUM } from '../js/weather.js';
 import { buildSnaps, parseCSV } from '../scripts/nflverse.mjs';
 import * as espn from '../js/espn.js';
 import { availability, extraMissing } from '../js/inputs.js';
 import * as fx from './fixtures.mjs';
+import { learnBlend } from '../scripts/blend.mjs';
 const nba = JSON.parse(fs.readFileSync(new URL('../data/nba.json', import.meta.url)));
+const nfl = JSON.parse(fs.readFileSync(new URL('../data/nfl.json', import.meta.url)));
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
 
 test('ratings never use games from the future', () => {
@@ -28,11 +30,27 @@ test('regular starting quarterback out moves the line, backup out does not', () 
   const av = () => ({ p: 0, status: 'Out' });
   near(qbAdjust({ name: 'A', share: 1 }, av, LEAGUES.nfl).margin, -5); assert.equal(qbAdjust({ name: 'A', share: 0.4 }, av, LEAGUES.nfl).margin, 0);
 });
-test('spread and total picks point the right way for favorites and underdogs', () => {
+test('leans point the right way; NBA totals are not tracked', () => {
   const m = { margin: -2, total: 220, pHome: 0.44 };
-  let p = makePicks('nba', m, { sp: 4.5, tot: 211.5 }); assert.equal(p.w.side, 'a'); assert.equal(p.s.side, 'h'); assert.equal(p.t.side, 'o'); assert.equal(p.t.label, 'Big gap');
-  p = makePicks('nba', m, { sp: 1.5, tot: 221 }); assert.equal(p.s.side, 'a'); assert.equal(p.t.side, 'u'); assert.equal(p.t.label, 'Toss-up');
-  p = makePicks('nba', m, null); assert.equal(p.s, null); assert.equal(p.t, null);
+  let p = makePicks('cfb', m, { sp: 4.5, tot: 205.5 }); assert.equal(p.w.side, 'a'); assert.equal(p.s.side, 'h'); assert.equal(p.t.side, 'o'); assert.equal(p.t.label, 'Big gap');
+  p = makePicks('cfb', m, { sp: 1.5, tot: 221 }); assert.equal(p.s.side, 'a'); assert.equal(p.t.side, 'u'); assert.equal(p.t.label, 'Toss-up');
+  p = makePicks('nba', m, { sp: 1.5, tot: 211 }); assert.equal(p.t, null); p = makePicks('nba', m, null); assert.equal(p.s, null); assert.equal(p.w.p, 0.56);
+});
+test('the forecast is the sportsbook until the model earns a say', () => {
+  const m = { margin: 10, total: 200, pHome: 0.76 }, ln = { sp: 3, tot: 210, hml: 130, aml: -150 }, none = forecast('nba', m, ln, null), bk = noVig(130, -150);
+  near(none.p, bk, 1e-9); near(none.margin, -3); assert.equal(none.total, 210); assert.equal(makePicks('nba', m, ln, none).w.side, 'a');
+  const some = forecast('nba', m, ln, { leagues: { nba: { w: 0.2 } } }); near(some.margin, -0.4); assert.ok(some.p > bk && some.p < m.pHome);
+  near(forecast('nba', m, ln, { leagues: { nba: { w: 9 } } }).w, 0.4); assert.equal(forecast('nba', m, null, null).p, 0.76);
+  near(forecast('nba', m, { sp: null, tot: null, hml: 130, aml: -150 }, null).p, bk, 1e-9); near(Phi(invPhi(0.73)), 0.73, 1e-6);
+});
+test('bad-weather Under trial: NFL only, Under only', () => {
+  const m = { margin: 0, total: 38, pHome: 0.5 }, wx = { wind: 18, wet: 0 }, ln = { sp: 1, tot: 44 }, t = (l, x, w) => makePicks(l, { ...m, total: x }, ln, undefined, w).t.trial;
+  assert.equal(t('nfl', 38, wx), 1); assert.equal(t('nfl', 50, wx), undefined); assert.equal(t('cfb', 38, wx), undefined); assert.ok(!badWeather({ indoor: true }) && !badWeather(null) && badWeather({ wind: 3, wet: 1 }));
+});
+test('learned weight: stays 0 for noise and grows for a model that knows something', () => {
+  const real = learnBlend('nfl', nfl); assert.ok(real.w >= 0 && real.w <= 0.4 && real.n > 100); assert.ok(real.forecast <= real.model);
+  // Line that is always 12 off in a way the ratings can see: the weight must rise.
+  const bent = { ...nfl, games: nfl.games.map((g) => { const x = [...g]; if (x[7] != null) x[7] = 0; return x; }) }; assert.ok(learnBlend('nfl', bent).w > real.w);
 });
 test('grading: SA 93, NY 91 at NY +4.5, total 211.5', () => {
   const b = { line: { sp: 4.5, tot: 211.5 }, res: { hs: 91, as: 93 } };
@@ -41,9 +59,9 @@ test('grading: SA 93, NY 91 at NY +4.5, total 211.5', () => {
   assert.deepEqual(gradePick({ line: { sp: -2, tot: 184 }, res: { hs: 93, as: 91 }, pick: { w: 'h', s: 'h', t: 'o' } }), { w: 'W', s: 'P', t: 'P' });
   assert.equal(gradePick({ line: {}, pick: {}, res: null }), null);
 });
-test('summary: Brier for model and market on the same games', () => {
-  const s = summarize([{ line: { sp: -3, tot: 200, ph: 0.6 }, model: { p: 0.7, t: 195 }, pick: { w: 'h', s: 'h', t: 'u' }, res: { hs: 100, as: 90 } }]);
-  near(s.brier, 0.09); near(s.vsMarket.market, 0.16); assert.equal(s.under, 1); near(s.avgTotGap, -5); assert.deepEqual(s.t, { W: 1, L: 0, P: 0 });
+test('summary: forecast, model and sportsbook scored on the same games', () => {
+  const g = { line: { sp: -3, tot: 200, ph: 0.6 }, model: { p: 0.7, t: 195 }, fc: { p: 0.65 }, pick: { w: 'h', s: 'h', t: 'u' }, trial: 1, res: { hs: 100, as: 90 } }, s = summarize([g, { ...g, fc: undefined, trial: undefined, res: null }]);
+  assert.equal(s.vs.n, 1); near(s.vs.model, 0.09); near(s.vs.book, 0.16); near(s.vs.fc, 0.1225); assert.deepEqual(s.t, { W: 1, L: 0, P: 0 }); assert.deepEqual(s.trial, { W: 1, L: 0, P: 0 });
 });
 test('no-vig price', () => { near(noVig(-110, -110), 0.5); assert.ok(noVig(-471, 364) > 0.78); assert.equal(noVig(null, 100), null); });
 test('props: symmetric, never labelled High, thin samples stay Low', () => {
@@ -75,7 +93,7 @@ test('a full prediction on the shipped data is sane', () => {
 });
 
 /* ---- v2.1 ---- */
-const D = 86400000, nfl = JSON.parse(fs.readFileSync(new URL('../data/nfl.json', import.meta.url))), snaps = JSON.parse(fs.readFileSync(new URL('../data/nfl-snaps.json', import.meta.url)));
+const D = 86400000, snaps = JSON.parse(fs.readFileSync(new URL('../data/nfl-snaps.json', import.meta.url)));
 test('ledger lines add up exactly to the projection, in both leagues', () => {
   for (const [l, st, h, a, env] of [['nba', nba, '18', '24', {}], ['nfl', nfl, '2', '12', { snaps }]]) {
     const g = unpack(st), t = g.at(-1).ms + 2 * D, m = predict(l, g, fitRatings(g, LEAGUES[l], t), { h, a, n: 0, ms: t, wx: { wind: 20, wet: 1 } }, () => null, st.names, env);
@@ -130,25 +148,12 @@ test('snap counts: matched to the right game, quarterbacks and bit players dropp
   assert.deepEqual(o.games, { g1: [['77', 90], []] }); assert.equal(o.names[77], 'Doe, J'); assert.deepEqual(o.off, { 77: 1 });
 });
 
-test('cover probability shrinks to the market and verdicts stay paper-only', () => {
+test('break-even and closing-line value', () => {
   near(BREAK_EVEN, 110 / 210, 1e-9);
-  // A 2-point NBA gap is not a bet: shrunk cover chance stays under break-even + 3.
-  const pk = makePicks('nba', { margin: 0, total: 220, pHome: 0.5 }, { sp: 2, tot: 218, hml: -110, aml: -110 });
-  assert.ok(pk.s.pCover < BREAK_EVEN + 0.03 && pk.s.verdict.startsWith('No bet'));
-  assert.ok(pk.t.pCover < BREAK_EVEN + 0.03 && pk.t.verdict.startsWith('No bet'));
-  // Even a huge gap never becomes a proven bet.
-  assert.ok(betVerdict(0.99, 'Big gap').startsWith('No bet'));
-  assert.ok(betVerdict(0.99, 'Lean').startsWith('Paper only'));
-  near(coverProb(0, 14), 0.5, 1e-6); assert.ok(coverProb(14, 14) < 0.66); // shrink: 1 sd gap != 84%
-});
-test('summary reports log loss vs market and closing-line value', () => {
-  const picks = [
-    { l: 'nba', model: { m: 5, t: 220, p: 0.7 }, line: { sp: -3, tot: 218, ph: 0.6 }, pick: { w: 'h', s: 'h', t: 'o' }, close: { sp: -4, tot: 220 }, res: { hs: 115, as: 105 } },
-    { l: 'nba', model: { m: -5, t: 210, p: 0.3 }, line: { sp: 3, tot: 212, ph: 0.4 }, pick: { w: 'a', s: 'a', t: 'u' }, close: { sp: 2, tot: 214 }, res: { hs: 100, as: 110 } },
-  ];
-  const s = summarize(picks);
-  assert.ok(s.vsMarket.logLossModel < s.vsMarket.logLossMarket);
-  near(s.clv.s.avg, 0); near(s.clv.s.beat, 0.5); // home pick beat close by 1, away pick lost 1 near(s.clv.t.avg, 0); near(s.clv.t.beat, 0.5); // over beat close by 2, under lost 2
+  const s = summarize([
+    { l: 'nfl', model: { m: 5, t: 50, p: 0.7 }, line: { sp: -3, tot: 48, ph: 0.6 }, pick: { w: 'h', s: 'h', t: 'o' }, close: { sp: -4, tot: 50 }, res: { hs: 30, as: 20 } },
+    { l: 'nfl', model: { m: -5, t: 40, p: 0.3 }, line: { sp: 3, tot: 42, ph: 0.4 }, pick: { w: 'a', s: 'a', t: 'u' }, close: { sp: 2, tot: 44 }, res: { hs: 10, as: 20 } }]);
+  near(s.clv.s.avg, 0); near(s.clv.s.beat, 0.5); near(s.clv.t.avg, 0); near(s.clv.t.beat, 0.5);
 });
 
 test('ESPN scoreboard range: one failed day does not sink the rest', async () => {
