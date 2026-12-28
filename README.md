@@ -5,9 +5,10 @@ A static site. No build step, no keys, no server.
 ## Update from v2 to v2.1
 1. Unzip. Upload everything inside the `wolf-picks` folder to your existing repository, replacing the old files.
 2. **Don't overwrite `data/picks.json` if the daily job has already saved picks.** That file is your public record. The one in this zip is empty.
-3. `.github` and `.nojekyll` are hidden and may be skipped. That's fine: neither changed.
-4. **Actions > Update picks and grades > Run workflow**.
-5. Go through `TEST-CHECKLIST.md`.
+3. **`.github/workflows/update.yml` MUST be uploaded, at exactly that path.** It is hidden, so drag-and-drop uploads often skip it — and without it the hourly job never runs and `data/picks.json` stays empty. A workflow file at the repo root (e.g. `setup-update.yml`) does nothing; GitHub only runs `.github/workflows/*.yml` on the default branch. Also upload `.nojekyll`.
+4. **Settings > Actions > General > Workflow permissions** must be **Read and write** (the workflow also declares `permissions: contents: write`, but the repo setting can cap it).
+5. **Actions > Update picks and grades > Run workflow**, then confirm a `wolf-picks-bot` commit lands and `data/picks.json` is no longer `{"picks":[]}`.
+6. Go through `TEST-CHECKLIST.md`.
 
 New to the site? Also set **Settings > Pages** to your main branch, and **Settings > Actions > General > Workflow permissions** to Read and write.
 
