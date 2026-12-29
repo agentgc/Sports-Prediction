@@ -16,6 +16,7 @@ import { availability, extraMissing } from '../js/inputs.js';
 import { forecasts } from '../js/weather.js';
 import { fetchSnaps } from './nflverse.mjs';
 import { learnBlend } from './blend.mjs';
+import { SOCCER, soccerCall } from '../js/soccer.js';
 
 const DATA = process.env.WOLF_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), '../data');
 const DRY = process.argv.includes('--dry'), DAY = 86400000, NOW = process.env.WOLF_NOW ? Date.parse(process.env.WOLF_NOW) : Date.now();
@@ -119,6 +120,33 @@ function settleProps(p, box) {
 }
 function settle(p, b) { if (b) for (const x of p.inj || []) x[3] = b.some((s) => s.includes(x[0])) ? 1 : 0; }
 
+// Soccer keeps its own file. Same rules: rewritten hourly until kickoff, frozen
+// after, graded from the final score.
+async function soccer() {
+  const bk = read('soccer.json', { picks: [] }), W = NOW + 30 * 3600000, lgs = Object.keys(SOCCER), day = (ms) => espn.ymd(new Date(ms)), want = new Map();
+  const ask = (ms, lg) => { const k = day(ms); if (!want.has(k)) want.set(k, new Set()); want.get(k).add(lg); };
+  for (let t = NOW; t < W + DAY; t += DAY) for (const lg of lgs) ask(Math.min(t, W), lg);
+  for (const p of bk.picks) if (!p.res && !p.off && p.ms <= NOW) ask(p.ms, p.lg);
+  const seen = new Map(), bad = new Set();
+  await pool([...want], 3, async ([k, s]) => { try { const r = await espn.soccerBoard([...s], k); r.evs.forEach((e) => seen.set(e.id, e)); r.failed.forEach((x) => bad.add(x)); } catch { s.forEach((x) => bad.add(x)); } });
+  let locked = 0, graded = 0;
+  for (const p of bk.picks) {
+    if (p.res || p.ms > NOW) continue; const e = seen.get(p.id);
+    if (e?.done && !e.off && e.home.score != null && e.away.score != null) { p.res = { hs: e.home.score, as: e.away.score }; graded++; }
+    else if (e?.off || p.ms < NOW - 5 * DAY) p.off = 1;                         // called off: never counted
+  }
+  for (const e of seen.values()) {
+    if (e.off || e.state !== 'pre' || e.ms <= NOW || e.ms > W) continue;
+    const c = soccerCall(e.line); if (!c) continue;                             // no price, no pick
+    const p = { id: e.id, lg: e.lg, ms: e.ms, h: e.home.abbr, a: e.away.abbr, v: MODEL_VERSION, ts: NOW, line: e.line, p: c.p.map(r3), over: c.over == null ? null : r3(c.over), pick: { w: c.side, t: c.ou }, res: null };
+    const i = bk.picks.findIndex((x) => x.id === e.id); locked++;
+    if (i < 0) bk.picks.push(p); else if ((bk.picks[i].ms > NOW || bk.picks[i].off) && !bk.picks[i].res) bk.picks[i] = p;
+  }
+  bk.picks.sort((a, b) => a.ms - b.ms); bk.updated = new Date(NOW).toISOString(); write('soccer.json', bk);
+  if (bad.size) warn('soccer', 'did not load', [...bad].join(' '));
+  console.log('soccer locked', locked, 'graded', graded);
+}
+
 const book = read('picks.json', { picks: [] }), states = {};
 for (const l of ['nba', 'nfl', 'cfb']) { try { states[l] = await ingest(l); } catch (x) { warn(l, 'ingest', x.message); states[l] = read(l + '.json', null); } }
 const snaps = states.nfl ? await snapsFor(states.nfl) : null;
@@ -127,6 +155,7 @@ const blend = { updated: new Date(NOW).toISOString(), leagues: { ...read('blend.
 for (const l of ['nba', 'nfl', 'cfb']) { try { const b = learnBlend(l, states[l]); if (b) blend.leagues[l] = b; } catch (x) { warn(l, 'blend', x.message); } }
 write('blend.json', blend); console.log('model weight', JSON.stringify(Object.fromEntries(Object.entries(blend.leagues).map(([k, b]) => [k, b.w]))));
 for (const l of ['nba', 'nfl', 'cfb']) if (states[l]) { try { await publish(l, states[l], book, l === 'nfl' ? snaps : null); } catch (x) { warn(l, 'publish', x.message); } }
+try { await soccer(); } catch (x) { warn('soccer', x.message); }
 book.picks.sort((a, b) => a.ms - b.ms); book.updated = new Date(NOW).toISOString();
 book.runs = [...(book.runs || []), Math.round(NOW / 60000)].filter((t) => t > NOW / 60000 - 2880);   // when the job reported, last 48 hours
 book.report = { updated: book.updated, locked: book.picks.length, graded: book.picks.filter((p) => p.res).length, waiting: book.picks.filter((p) => !p.res).length, problems };

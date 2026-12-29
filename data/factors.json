@@ -38,6 +38,11 @@
  ],
  "out": [
   {
+   "name": "Our own goals model",
+   "league": "Soccer",
+   "text": "Tested on 14,696 games in six leagues. The sportsbook was more accurate in all six, and mixing in even 2% of the model made things worse."
+  },
+  {
    "name": "Rest days, byes, short weeks",
    "league": "NFL and college",
    "text": "NFL rest helped in recent seasons but not in the older ones. College showed nothing steady."

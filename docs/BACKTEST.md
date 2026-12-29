@@ -31,3 +31,22 @@ All of these use the weather that actually happened. A bettor only has a forecas
 
 ## Older v2 tests
 The NBA totals fix and the points props checks are unchanged and still shown on the Record page.
+
+## Soccer: our own model was tested and left out
+Team goal ratings and a Dixon-Coles score grid, settings chosen on 2013 to 2019 and checked on July 2019 to September 2026 (MLS to December 2024). Rerun it with `scripts/soccer-backtest.py`.
+
+| | Games | Right: model / sportsbook | Brier: model / sportsbook |
+|---|---|---|---|
+| Premier League | 2,617 | 52.9% / 54.6% | 0.589 / 0.573 |
+| La Liga | 2,628 | 52.5% / 53.8% | 0.588 / 0.578 |
+| Bundesliga | 2,082 | 51.2% / 52.5% | 0.597 / 0.582 |
+| Serie A | 2,613 | 52.9% / 54.4% | 0.591 / 0.573 |
+| Ligue 1 | 2,297 | 50.5% / 52.5% | 0.605 / 0.588 |
+| MLS | 2,459 | 47.7% / 48.7% | 0.631 / 0.615 |
+
+- Giving the model even 2% of the say made the forecast worse, in both the older and the newer seasons.
+- Over/under 2.5 leans went 5,981-6,255, about 5.5% lost per unit at the listed prices.
+- The sportsbook's favorites, once its cut is removed, won about as often as the price said: 40% said, 41% happened; 60% and 61%; 80% and 80%.
+
+The three-outcome Brier score here runs from 0 to 2, so it cannot be compared with the two-way scores above.
+Data: football-data.co.uk, through the Club-Football-Match-Data repository on GitHub.

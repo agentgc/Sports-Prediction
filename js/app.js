@@ -1,7 +1,8 @@
-import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, forecast, makePicks, pointsProp, gradePick, summarize, wilson, sampleLabel, gradeFactors, gradeStatuses, gradeProps, FACTOR_NAMES, NEED } from './model.js?v=3.1.0';
-import * as espn from './espn.js?v=3.1.0';
-import { availability, extraMissing } from './inputs.js?v=3.1.0';
-import { forecasts } from './weather.js?v=3.1.0';
+import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, forecast, makePicks, pointsProp, gradePick, summarize, wilson, sampleLabel, gradeFactors, gradeStatuses, gradeProps, FACTOR_NAMES, NEED } from './model.js?v=3.2.0';
+import * as espn from './espn.js?v=3.2.0';
+import { availability, extraMissing } from './inputs.js?v=3.2.0';
+import { forecasts } from './weather.js?v=3.2.0';
+import { SOCCER, soccerCall, gradeSoccer, summarizeSoccer } from './soccer.js?v=3.2.0';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), DAY = 86400000;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -36,7 +37,7 @@ const skeleton = () => Array.from({ length: 3 }, () => '<div class="card" aria-h
 
 function picksShell() {
   const days = Array.from({ length: 8 }, (_, i) => i - 1).map((d) => { const t = new Date(Date.now() + d * DAY); return `<button class="chip" data-day="${d}" aria-pressed="${d === S.day}">${d === 0 ? 'Today' : t.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' })}</button>`; }).join('');
-  main.innerHTML = `<div class="row" role="group" aria-label="League">${Object.entries(LEAGUES).map(([k, c]) => `<button class="chip" data-league="${k}" aria-pressed="${k === S.league}">${c.name}</button>`).join('')}</div>
+  main.innerHTML = `<div class="row" role="group" aria-label="League">${[...Object.entries(LEAGUES), ['soc', { name: 'Soccer' }]].map(([k, c]) => `<button class="chip" data-league="${k}" aria-pressed="${k === S.league}">${c.name}</button>`).join('')}</div>
   <div class="row" role="group" aria-label="Day">${days}</div><p class="status" id="st" role="status">Loading games…</p><div id="games" aria-busy="true">${skeleton()}</div>`;
 }
 
@@ -44,6 +45,7 @@ async function showPicks(quiet) {
   clearTimeout(S.timer); const seq = ++S.seq, l = S.league, key = `${l}:${espn.ymd(new Date(Date.now() + S.day * DAY))}`;
   if (!quiet) picksShell();
   const st = $('#st'), box = $('#games'), live = () => seq === S.seq && box?.isConnected;
+  if (l === 'soc') return showSoccer(key, st, box, live, quiet);
   const cached = mem.get(key); let evs, stale = null;
   // Weather needs the game list, so it chains off the scoreboard. NBA also asks
   // for the day before, to spot back-to-backs that have not been played yet.
@@ -147,6 +149,51 @@ function lockedTable(e, p) {
   return `<div class="call"><b>${nm(p.pick.w)} to win</b><span>${pct(p.pick.w === 'h' ? f : 1 - f)}</span>${tagOf(g.w)}</div>${lean.length ? `<p class="sub">Test leans: ${lean.join(', ')}</p>` : ''}<p class="sub">Locked ${new Date(p.ts).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, before the game started.</p>`;
 }
 
+/* ----------------------------------------------------------------- soccer */
+async function showSoccer(key, st, box, live, quiet) {
+  delete once['soccer.json'];
+  const [b, k] = await Promise.allSettled([espn.soccerBoard(Object.keys(SOCCER), key.split(':')[1]), load('soccer.json')]); if (!live()) return;
+  const cached = mem.get(key); let evs = b.value?.evs, stale = null; if (evs) mem.set(key, { at: Date.now(), evs }); else if (cached) { evs = cached.evs; stale = cached.at; }
+  if (!evs) {
+    if (quiet) { st.textContent = 'Could not refresh. Showing the last update.'; schedule([]); return; }
+    box.innerHTML = '<div class="card msg"><p><b>Games didn’t load.</b></p><p>Check your connection, then try again.</p><button class="chip" data-retry>Try again</button></div>'; st.textContent = ''; box.setAttribute('aria-busy', 'false'); return;
+  }
+  const lock = new Map((k.value?.picks || []).map((p) => [p.id, p])), order = { in: 0, pre: 1, post: 2 };
+  const note = stale ? `ESPN isn’t answering. Showing games saved at ${new Date(stale).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.` : b.value.failed.length ? `Didn’t load: ${b.value.failed.map((x) => SOCCER[x]).join(', ')}.` : '';
+  st.innerHTML = note ? `<span class="note">${note}</span>` : `Updated ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. Lines are ESPN’s DraftKings feed.`;
+  box.innerHTML = !evs.length ? '<div class="card msg"><p><b>No soccer games on this day.</b></p><p>Pick another day above. Covers the Premier League, La Liga, Bundesliga, Serie A, Ligue 1 and MLS.</p></div>'
+    : Object.entries(SOCCER).map(([lg, n]) => { const E = evs.filter((e) => e.lg === lg).sort((x, y) => order[x.state] - order[y.state] || x.ms - y.ms); return E.length ? `<h2>${n}</h2>${E.map((e) => socCard(e, lock.get(e.id))).join('')}` : ''; }).join('');
+  box.setAttribute('aria-busy', 'false'); box.querySelectorAll('details[data-k]').forEach((d) => { if (S.open.has(d.dataset.k)) d.open = true; }); place(); schedule(evs);
+}
+const socName = (w, h, a) => (w === 'd' ? 'Draw' : `${esc(w === 'h' ? h : a)} to win`);
+const threeWay = (p, h, a) => `<div class="tri">${[[a, p[2]], ['Draw', p[1]], [h, p[0]]].map(([n, x]) => `<span>${esc(n)}</span><div class="gauge" aria-hidden="true"><i data-l="0" data-w="${100 * x}"></i></div><b>${pct(x)}</b>`).join('')}</div>`;
+function socCard(e, lock) {
+  const H = e.home.abbr, A = e.away.abbr;
+  if (e.off) return `<article class="card game">${teams(e)}</article>`;
+  if (e.state !== 'pre') {
+    if (!lock || lock.off) return `<article class="card game">${teams(e)}<p class="sub">No pick was locked before this game started, so nothing is graded.</p></article>`;
+    const g = e.done && e.home.score != null ? gradeSoccer({ ...lock, res: { hs: e.home.score, as: e.away.score } }) : {};
+    return `<article class="card game">${teams(e)}<div class="call"><b>${socName(lock.pick.w, H, A)}</b><span>${pct(Math.max(...lock.p))}</span>${tagOf(g.w)}</div>${threeWay(lock.p, H, A)}${lock.pick.t ? `<p class="sub">Goals: ${lock.pick.t === 'o' ? 'Over' : 'Under'} ${lock.line.tot} ${tagOf(g.t)}</p>` : ''}<p class="sub">Locked ${new Date(lock.ts).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, before the game started.</p></article>`;
+  }
+  const c = soccerCall(e.line); if (!c) return `<article class="card game">${teams(e)}<p class="sub">No sportsbook price yet, so no pick.</p></article>`;
+  const L = e.line, close = c.top < 0.45;
+  return `<article class="card game">${teams(e)}<div class="call${close ? ' toss' : ''}"><b>${close ? 'Wide open' : socName(c.side, H, A)}</b><span>${close ? `${c.side === 'd' ? 'Draw' : esc(c.side === 'h' ? H : A)} ` : ''}${pct(c.top)}</span></div>${threeWay(c.p, H, A)}
+  ${c.over == null ? '' : `<p class="sub">Over ${L.tot} goals: ${pct(c.over)}. Under: ${pct(1 - c.over)}.</p>`}
+  <details data-k="${e.id}s"><summary>Where this comes from</summary><div><p>The sportsbook’s prices with its cut taken out: ${esc(H)} ${ml(L.h)}, draw ${ml(L.d)}, ${esc(A)} ${ml(L.a)}. 90 minutes plus stoppage time.</p><p>Our own goals model is left out. On 14,696 past games it made the forecast worse in every league. So this tells you what is likely, not where the sportsbook is wrong.</p></div></details></article>`;
+}
+const ml = (x) => (x > 0 ? '+' : '−') + Math.abs(x);
+function soccerRecord(bk) {
+  const s = summarizeSoccer(bk?.picks || []), wait = (bk?.picks || []).filter((p) => !p.res && !p.off), done = (bk?.picks || []).filter((p) => p.res), n = s.n;
+  return `<section class="card"><h2>How accurate is soccer?</h2><p class="answer">${!n ? 'No soccer games graded yet.' : n < ENOUGH ? `Too early to judge: ${n} of ${ENOUGH} games.` : `The likeliest result happened in ${p1(s.w.W / n)} of games.`}</p>
+  <div class="tiles">${tile('Results right', n ? p1(s.w.W / n) : '–', n ? `${s.w.W} of ${n}. About 53% is normal` : 'about 53% is normal')}${tile('Over or under right', s.t.W + s.t.L ? p1(s.t.W / (s.t.W + s.t.L)) : '–', s.t.W + s.t.L ? `${s.t.W} of ${s.t.W + s.t.L}. About 59% is normal` : 'about 59% is normal')}${tile('Games waiting', wait.length, 'locked, no final yet')}</div>
+  <p>A draw counts as wrong unless a draw was the call. “Normal” is what these same prices did on 14,696 games from 2019 to 2026.</p>
+  ${n ? `<details><summary>When it says 60%, is it right 60% of the time?</summary><div><table class="data"><thead><tr><th>It said</th><th>Actually right</th><th>Games</th></tr></thead><tbody>${s.cal.map((b) => `<tr><td>${pct(b.lo)} to ${pct(b.hi)}</td><td>${b.n ? pct(b.hit) : 'None yet'}</td><td>${b.n}</td></tr>`).join('')}</tbody></table></div></details>
+  <details><summary>By league</summary><div><table class="data"><tbody>${Object.entries(s.by).map(([k, r]) => `<tr><td>${SOCCER[k]}</td><td>${r.W} of ${r.W + r.L} right</td></tr>`).join('')}</tbody></table></div></details>
+  <details open><summary>Latest results</summary><div class="wide"><table class="data"><thead><tr><th>Game</th><th>Call</th><th>Result</th><th>Goals</th></tr></thead><tbody>${done.slice(-30).reverse().map((p) => { const g = gradeSoccer(p); return `<tr><td>${esc(p.a)} ${p.res.as}, ${esc(p.h)} ${p.res.hs}</td><td>${p.pick.w === 'd' ? 'Draw' : esc(p.pick.w === 'h' ? p.h : p.a)} ${pct(Math.max(...p.p))}</td><td>${tagOf(g.w)}</td><td>${tagOf(g.t) || '–'}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
+  ${wait.length ? `<details${n ? '' : ' open'}><summary>Locked and waiting</summary><div class="wide"><table class="data"><tbody>${wait.map((p) => `<tr><td>${esc(p.a)} at ${esc(p.h)}<br><span class="sub">${SOCCER[p.lg]}</span></td><td>${p.pick.w === 'd' ? 'Draw' : esc(p.pick.w === 'h' ? p.h : p.a)} ${pct(Math.max(...p.p))}</td><td>${esc(new Date(p.ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}</section>
+  <section class="card"><h2>Does our model beat the line?</h2><p class="answer">No. It was tested and left out.</p><p>Our goals model picked 51.3% of results. The sportsbook picked 52.8%. Its over/under leans went 5,981-6,255 and would have lost about 5.5% of every dollar bet.</p></section>`;
+}
+
 /* ------------------------------------------------------------------ props */
 async function fillProps(d) {
   const box = $('div', d), c = S.ctx?.get(d.dataset.props); if (!c || box.dataset.done) return; box.dataset.done = 1;
@@ -186,13 +233,14 @@ const p1 = (x) => (100 * x).toFixed(1) + '%';
 // The one-line answer. "Better" needs 250+ games and the whole 95% range on one side of zero.
 const against = (v, g, who) => (!v ? 'No games graded yet.' : v.n < ENOUGH ? `Too early to judge: ${v.n} of ${ENOUGH} games.` : g.hi < 0 ? `${who} has been more accurate than the sportsbook so far.` : g.lo > 0 ? `${who} has been less accurate than the sportsbook so far.` : `${who} is tied with the sportsbook so far.`);
 async function showRecord() {
-  clearTimeout(S.timer); const seq = ++S.seq; main.innerHTML = skeleton(); delete once['picks.json']; delete once['blend.json'];
-  const [bk, bt, bl] = await Promise.allSettled([load('picks.json'), load('backtest.json'), load('blend.json')]); if (seq !== S.seq) return;
+  clearTimeout(S.timer); const seq = ++S.seq; main.innerHTML = skeleton(); delete once['picks.json']; delete once['blend.json']; delete once['soccer.json'];
+  const [bk, bt, bl, sc] = await Promise.allSettled([load('picks.json'), load('backtest.json'), load('blend.json'), S.rec === 'soc' ? load('soccer.json') : null]); if (seq !== S.seq) return;
   const all = bk.value?.picks || [], ps = all.filter((p) => S.rec === 'all' || p.l === S.rec), s = summarize(ps), wait = ps.filter((p) => !p.res), v = s.vs;
   const upd = bk.value?.updated ? Date.parse(bk.value.updated) : null, late = !upd || Date.now() - upd > 3 * 3600000, day = (bk.value?.runs || []).filter((t) => t > Date.now() / 60000 - 1440).length;
   const mins = upd ? Math.max(0, Math.round((Date.now() - upd) / 60000)) : 0, ago = mins < 90 ? `${mins} min ago` : mins < 2880 ? `${Math.round(mins / 60)} hours ago` : `${Math.round(mins / 1440)} days ago`;
   let h = `<p id="live" class="${late ? 'late' : 'on'}">${upd ? `${late ? 'Recorder is late' : 'Recording 24/7'}. Last report ${ago}` : 'No report on file yet'}</p>
-  <div class="row" role="group" aria-label="League">${[['all', 'All'], ...Object.entries(LEAGUES).map(([k, c]) => [k, c.name])].map(([k, n]) => `<button class="chip" data-rec="${k}" aria-pressed="${k === S.rec}">${n}</button>`).join('')}</div>`;
+  <div class="row" role="group" aria-label="League">${[['all', 'All'], ...Object.entries(LEAGUES).map(([k, c]) => [k, c.name]), ['soc', 'Soccer']].map(([k, n]) => `<button class="chip" data-rec="${k}" aria-pressed="${k === S.rec}">${n}</button>`).join('')}</div>`;
+  if (S.rec === 'soc') { main.innerHTML = h + (sc.status === 'rejected' ? '<div class="card msg"><p><b>No soccer record yet.</b></p><p>It starts with the next hourly report.</p><button class="chip" data-retry>Try again</button></div>' : soccerRecord(sc.value)); place(); return; }
   if (bk.status === 'rejected') h += '<div class="card msg"><p><b>The record didn’t load.</b></p><button class="chip" data-retry>Try again</button></div>';
   else {
     h += `<section class="card"><h2>How accurate is it?</h2><p class="answer">${against(v, v?.gapFc, 'The forecast')}</p>
@@ -201,7 +249,7 @@ async function showRecord() {
     <details><summary>When it says 70%, is it right 70% of the time?</summary><div>${calTable(s.cal)}</div></details>` : ''}
     ${s.n ? `<details><summary>Latest results</summary><div class="wide"><table class="data"><thead><tr><th>Game</th><th>Winner</th><th>Spread lean</th><th>Total lean</th></tr></thead><tbody>${ps.filter((p) => p.res).slice(-25).reverse().map((p) => { const g = gradePick(p); return `<tr><td>${esc(p.a)} ${p.res.as}, ${esc(p.h)} ${p.res.hs}</td><td>${tagOf(g.w)}</td><td>${tagOf(g.s) || '–'}</td><td>${tagOf(g.t) || '–'}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
     ${wait.length ? `<details${s.n ? '' : ' open'}><summary>Locked and waiting</summary><div class="wide"><table class="data"><tbody>${wait.map((p) => { const f = p.fc?.p ?? p.model.p; return `<tr><td>${esc(p.a)} at ${esc(p.h)}</td><td>${esc(p.pick.w === 'h' ? p.h : p.a)} ${pct(p.pick.w === 'h' ? f : 1 - f)}</td><td>${esc(new Date(p.ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
-    <p class="sub">A job on GitHub runs every hour with nobody watching. It locks each pick before the game, grades the final, and every change is a public commit.</p></section>`;
+    <p class="sub">A job on GitHub runs every hour with nobody watching. It locks each pick before the game, grades the final, and every change is a public commit.${S.rec === 'all' ? ' Soccer has three possible results, so it is counted on its own tab and not in these numbers.' : ''}</p></section>`;
     h += propRecord(ps);
     h += `<section class="card"><h2>Does our model beat the line?</h2><p class="answer">${v && v.n >= ENOUGH && v.gapModel.hi < 0 ? 'Our model has been more accurate than the sportsbook so far. That is not yet proof of profit.' : 'No proven edge. Do not bet real money on this.'}</p><p>These leans are a test, not picks. 52.4% wins is needed to break even.</p>
     ${recRow('Spreads', s.s, 1)}${recRow('Totals', s.t, 1)}${recRow('Bad-weather Unders', s.trial, 1)}
@@ -245,8 +293,9 @@ function past(b) {
 /* ----------------------------------------------------------------- method */
 function showMethod() {
   clearTimeout(S.timer); S.seq++;
-  main.innerHTML = `<div class="prose"><h2>How a forecast is made</h2><p>It starts from the sportsbook’s line, because the sportsbook has been more accurate than our model in every league.</p><p>Our own model then gets a say only if it has earned one. Every hour a job replays the season and works out how much moving toward the model would have helped. Right now that is close to zero.</p><p>The model itself rates each team’s offense and defense from this season’s scores, then adjusts for injuries, rest, trades and NFL weather. Open “Why the model says that” on any game to see each step.</p>
+  main.innerHTML = `<div class="prose"><h2>How a forecast is made</h2><p>It starts from the sportsbook’s line, because the sportsbook has been at least as accurate as our model in every league.</p><p>Our own model then gets a say only if it has earned one. Every hour a job replays the season and works out how much moving toward the model would have helped. Right now that is close to zero.</p><p>The model itself rates each team’s offense and defense from this season’s scores, then adjusts for injuries, rest, trades and NFL weather. Open “Why the model says that” on any game to see each step.</p>
   <h2>Why there are no spread or total picks</h2><p>On past seasons they won about half the time, and 52.4% is needed at standard −110 prices. The leans are still locked and graded on the Record page. If they beat the closing line over 250+ games, that changes.</p><p>Doubling down after losses does not change the odds. It only changes how fast the money can run out.</p>
+  <h2>Why soccer is different</h2><p>Soccer games can end in a draw, so each one gets three chances instead of two. They are the sportsbook’s prices with its cut taken out. We built our own goals model and tested it on 14,696 games in six leagues. It made the forecast worse in all six, so it is not used.</p>
   <h2>How grading works</h2><p>A job on GitHub runs every hour, day and night. It saves each forecast before the game starts, after which it can’t change, and grades it from the final score. Every change is public in the site’s GitHub history.</p><p class="sub">An older version was reported at 5-3 on winners, 2-6 on spreads and 3-5 on totals over Christmas 2026. Those picks are not on file, so they are not verified or counted.</p></div>
   <details class="card"><summary>Everything that was tested</summary><p class="sub">Each idea was fitted on older seasons and had to work again on newer ones.</p><div id="tests"><div class="sk"></div><div class="sk"></div></div></details>
   <p class="sub ver">Version ${MODEL_VERSION}</p>`;

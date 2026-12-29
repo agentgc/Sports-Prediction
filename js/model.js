@@ -2,7 +2,7 @@
 // The browser, the daily GitHub Action and the backtest all import THIS file,
 // so the numbers that get backtested are the numbers that get published.
 
-export const MODEL_VERSION = '3.1.0';
+export const MODEL_VERSION = '3.2.0';
 
 /* ------------------------------------------------------------------ config */
 // halfLife / ridge  how fast old games fade / how hard small samples shrink

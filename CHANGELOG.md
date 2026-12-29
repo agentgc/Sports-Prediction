@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.0 (December 29, 2026): soccer
+- New Soccer tab: Premier League, La Liga, Bundesliga, Serie A, Ligue 1 and MLS. Home, draw and away chances plus over/under goals.
+- The chances are the sportsbook's prices with its cut removed. Our own goals model was tested on 14,696 games, lost in all six leagues and is left out (`docs/BACKTEST.md`).
+- The hourly job locks and grades soccer in its own file, `data/soccer.json`. It has its own Record tab and is not mixed into "All".
+
 ## 3.1.0 (December 28, 2026): player props record
 - New "Is it right on player props?" section on the Record page: calls right, overs and unders, average miss against the line, every recent result and the calls still waiting. It shows even before anything is graded.
 - Players who sat out are marked and not counted. A box score that fails to load is retried for three days, so its props still get graded.

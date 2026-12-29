@@ -70,3 +70,5 @@ footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);font-si
 .rec .big{white-space:nowrap}p+details,table+details,.tiles+details{margin-top:12px}
 @media(max-width:520px){.card{padding:16px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.tri{display:grid;grid-template-columns:auto 1fr auto;gap:2px 12px;align-items:center;margin:12px 0 8px;font-size:.93rem}.tri .gauge{margin:0}.tri .gauge i{background:#6d87a3}.tri b{text-align:right;font-variant-numeric:tabular-nums}.tri+.sub+.sub{margin-top:4px}#games>h2{margin:26px 0 0}

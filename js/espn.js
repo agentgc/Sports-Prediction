@@ -45,6 +45,13 @@ export async function scoreboard(l, dates, opt) {
   const all = ok.flatMap((r) => r.value);
   return [...new Map(all.map((e) => [e.id, e])).values()].sort((a, b) => a.ms - b.ms);
 }
+// Soccer: one call per competition. A competition that fails is skipped; only
+// all of them failing is an error. Returns the events and what was skipped.
+export async function soccerBoard(leagues, date, opt) {
+  const R = await Promise.allSettled(leagues.map((lg) => getJSON(`${SITE}soccer/${lg}/scoreboard?dates=${date}&limit=100`, opt).then((j) => (j.events || []).map((e) => parseSoccer(e, lg)).filter(Boolean))));
+  if (R.every((r) => r.status === 'rejected')) throw R[0].reason;
+  return { evs: R.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])), failed: leagues.filter((_, i) => R[i].status === 'rejected') };
+}
 export const injuries = (l, opt) => getJSON(`${SITE}${PATH[l]}/injuries`, opt).then(parseInjuries);
 export const summary = (l, id, opt) => getJSON(`${SITE}${PATH[l]}/summary?event=${id}`, opt);
 export const closingOdds = (l, id, opt) => getJSON(`${CORE}${corePath(l)}/events/${id}/competitions/${id}/odds/100`, opt).then(parseCoreOdds);
@@ -80,6 +87,13 @@ export function parseOdds(odds) {
     book: o.provider?.displayName || o.provider?.name || 'Sportsbook',
   };
   return ln.sp == null && ln.tot == null && ln.hml == null ? null : ln;
+}
+export function parseSoccer(e, lg) {
+  const x = parseEvent(e); if (!x) return null;
+  const o = (e.competitions[0].odds || []).find((q) => q && (q.drawOdds || q.moneyline?.draw)), ml = (k, old) => num(o?.moneyline?.[k]?.close?.odds) ?? num(o?.[old]?.moneyLine);
+  const line = o ? { h: ml('home', 'homeTeamOdds'), d: ml('draw', 'drawOdds'), a: ml('away', 'awayTeamOdds'), tot: num(o.total?.over?.close?.line) ?? num(o.overUnder), o: num(o.total?.over?.close?.odds) ?? num(o.overOdds), u: num(o.total?.under?.close?.odds) ?? num(o.underOdds) } : null;
+  const name = e.competitions[0].status?.type?.name || e.status?.type?.name || '';
+  return { ...x, lg, off: x.off || /abandon|suspend|forfeit/i.test(name), line };
 }
 export function parseCoreOdds(o) {
   return { sp: num(o.homeTeamOdds?.close?.pointSpread?.american) ?? num(o.spread), tot: num(o.close?.total?.american) ?? num(o.overUnder) };

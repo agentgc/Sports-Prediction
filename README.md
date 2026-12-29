@@ -7,11 +7,13 @@ Forecasts start from the sportsbook line. The model only gets a say in a league 
 |---|---|
 | `js/model.js` | Ratings, adjustments, forecast, grading. Settings are at the top |
 | `js/espn.js`, `js/inputs.js`, `js/weather.js` | ESPN feeds, injuries, NFL forecasts |
+| `js/soccer.js` | Soccer: three-way chances from the sportsbook's prices, and grading |
 | `js/app.js` | The pages |
 | `scripts/update.mjs` | Hourly job: save results, relearn, lock picks, grade |
 | `scripts/blend.mjs` | Learns how much to trust the model over the line |
 | `scripts/backtest.mjs` | Replays the season with the same model |
-| `data/` | Owned by the job. `picks.json` is the public record: never overwrite it |
+| `scripts/soccer-backtest.py` | The test that kept our own soccer model out |
+| `data/` | Owned by the job. `picks.json` and `soccer.json` are the public record: never overwrite them |
 
 **Test:** `node --test tests/*.mjs`
 
