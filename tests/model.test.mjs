@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { LEAGUES, unpack, fitRatings, predict, scorerAdjust, qbAdjust, makePicks, gradePick, summarize, pointsProp, propLabel, noVig, keyScorers, regulars, regularsAdjust, weatherAdjust, backToBack, tradedScorers, gradeFactors, gradeStatuses, AVAILABILITY, BREAK_EVEN, forecast, invPhi, Phi, badWeather } from '../js/model.js';
+import { LEAGUES, unpack, fitRatings, predict, scorerAdjust, qbAdjust, makePicks, gradePick, summarize, pointsProp, propLabel, gradeProps, noVig, keyScorers, regulars, regularsAdjust, weatherAdjust, backToBack, tradedScorers, gradeFactors, gradeStatuses, AVAILABILITY, BREAK_EVEN, forecast, invPhi, Phi, badWeather } from '../js/model.js';
 import { atKickoff, forecasts, forecastURL, STADIUM } from '../js/weather.js';
 import { buildSnaps, parseCSV } from '../scripts/nflverse.mjs';
 import * as espn from '../js/espn.js';
@@ -68,6 +68,13 @@ test('props: symmetric, never labelled High, thin samples stay Low', () => {
   const s = { recent: 25, ppg: 25, games: 30 }; assert.ok(pointsProp(s, 0, 25.5).pOver < 0.5); assert.ok(pointsProp(s, 0, 15.5).call === 'Yes'); assert.equal(pointsProp(s, 0, null).call, null);
   assert.equal(propLabel(0.95, 40).label, 'Medium confidence'); assert.equal(propLabel(0.95, 12).label, 'Low confidence'); assert.equal(propLabel(0.52, 40).call, 'Toss-up');
   assert.ok(pointsProp(s, 400, null).boost <= 3);
+});
+test('props record: overs, unders, pushes, toss-ups, sat out and waiting are kept apart', () => {
+  const q = (p, y, o = {}) => ({ id: '1', n: 'A', x: 22, ln: 20, p, y, ...o });
+  const r = gradeProps([{ props: [q(0.6, 25), q(0.6, 15), q(0.4, 15), q(0.4, 20), q(0.52, 30), q(0.6, null, { out: 1 }), q(0.6, null)] }, {}]);
+  assert.deepEqual([r.all, r.over, r.under], [{ W: 2, L: 1, P: 1 }, { W: 1, L: 1, P: 0 }, { W: 1, L: 0, P: 1 }]);
+  assert.deepEqual([r.n, r.toss, r.out, r.wait.length, r.rows.length], [5, 1, 1, 1, 6]); near(r.missModel, (3 + 7 + 7 + 2 + 8) / 5); near(r.missLine, 5 * 5 / 5);
+  assert.equal(gradeProps([]).missModel, null);
 });
 test('ESPN scoreboard: home spread sign, live lines, no lines on finals', () => {
   const e = espn.parseEvent(fx.event({ id: '1', date: '2026-12-26T21:30Z', h: 11, a: 4, nfl: 1, line: { sp: 9.5, tot: 53.5, hml: 364, aml: -471 } }));

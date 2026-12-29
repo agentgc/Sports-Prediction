@@ -2,7 +2,7 @@
 // The browser, the daily GitHub Action and the backtest all import THIS file,
 // so the numbers that get backtested are the numbers that get published.
 
-export const MODEL_VERSION = '3.0.0';
+export const MODEL_VERSION = '3.1.0';
 
 /* ------------------------------------------------------------------ config */
 // halfLife / ridge  how fast old games fade / how hard small samples shrink
@@ -367,6 +367,25 @@ export function summarize(picks) {
   const c = (a) => (a.length ? { ...meanCI(a), beat: a.filter((x) => x > 0).length / a.length } : null); out.clv = { s: c(clv.s), t: c(clv.t) };
   out.cal = cal.map((b, i) => ({ lo: 0.5 + i / 10, n: b.n, said: b.n ? b.p / b.n : null, hit: b.n ? b.y / b.n : null }));
   return out;
+}
+
+/* ------------------------------------------------------------ props record */
+// p.props = [{id, n, x: projection, ln: line, p: chance of over, y: points scored | null, out: 1 if he did not play}]
+// Only Yes (over) and No (under) calls count in the record. Toss-ups are kept
+// apart. The projection is compared with the line on every graded player.
+export function gradeProps(picks) {
+  const rec = () => ({ W: 0, L: 0, P: 0 }), o = { all: rec(), over: rec(), under: rec(), toss: 0, out: 0, n: 0, missModel: null, missLine: null, rows: [], wait: [] }, M = [], B = [];
+  for (const p of picks) for (const q of p.props || []) {
+    if (q.ln == null || q.p == null) continue;
+    const c = propLabel(q.p, 0).call, side = c === 'Toss-up' ? null : c === 'Yes' ? 'over' : 'under', row = { p, q, side, g: null };
+    if (q.out) { o.out++; row.g = 'out'; o.rows.push(row); continue; }
+    if (q.y == null) { o.wait.push(row); continue; }
+    o.n++; M.push(Math.abs(q.x - q.y)); B.push(Math.abs(q.ln - q.y));
+    if (side) { row.g = q.y === q.ln ? 'P' : (q.y > q.ln) === (side === 'over') ? 'W' : 'L'; o.all[row.g]++; o[side][row.g]++; } else o.toss++;
+    o.rows.push(row);
+  }
+  if (o.n) { const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length; o.missModel = avg(M); o.missLine = avg(B); }
+  return o;
 }
 
 /* ------------------------------------------- is each adjustment earning it? */

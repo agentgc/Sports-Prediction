@@ -1,7 +1,7 @@
-import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, forecast, makePicks, pointsProp, gradePick, summarize, wilson, sampleLabel, gradeFactors, gradeStatuses, FACTOR_NAMES, NEED } from './model.js?v=3.0.0';
-import * as espn from './espn.js?v=3.0.0';
-import { availability, extraMissing } from './inputs.js?v=3.0.0';
-import { forecasts } from './weather.js?v=3.0.0';
+import { LEAGUES, MODEL_VERSION, unpack, fitRatings, predict, forecast, makePicks, pointsProp, gradePick, summarize, wilson, sampleLabel, gradeFactors, gradeStatuses, gradeProps, FACTOR_NAMES, NEED } from './model.js?v=3.1.0';
+import * as espn from './espn.js?v=3.1.0';
+import { availability, extraMissing } from './inputs.js?v=3.1.0';
+import { forecasts } from './weather.js?v=3.1.0';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), DAY = 86400000;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -202,10 +202,11 @@ async function showRecord() {
     ${s.n ? `<details><summary>Latest results</summary><div class="wide"><table class="data"><thead><tr><th>Game</th><th>Winner</th><th>Spread lean</th><th>Total lean</th></tr></thead><tbody>${ps.filter((p) => p.res).slice(-25).reverse().map((p) => { const g = gradePick(p); return `<tr><td>${esc(p.a)} ${p.res.as}, ${esc(p.h)} ${p.res.hs}</td><td>${tagOf(g.w)}</td><td>${tagOf(g.s) || '–'}</td><td>${tagOf(g.t) || '–'}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
     ${wait.length ? `<details${s.n ? '' : ' open'}><summary>Locked and waiting</summary><div class="wide"><table class="data"><tbody>${wait.map((p) => { const f = p.fc?.p ?? p.model.p; return `<tr><td>${esc(p.a)} at ${esc(p.h)}</td><td>${esc(p.pick.w === 'h' ? p.h : p.a)} ${pct(p.pick.w === 'h' ? f : 1 - f)}</td><td>${esc(new Date(p.ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
     <p class="sub">A job on GitHub runs every hour with nobody watching. It locks each pick before the game, grades the final, and every change is a public commit.</p></section>`;
+    h += propRecord(ps);
     h += `<section class="card"><h2>Does our model beat the line?</h2><p class="answer">${v && v.n >= ENOUGH && v.gapModel.hi < 0 ? 'Our model has been more accurate than the sportsbook so far. That is not yet proof of profit.' : 'No proven edge. Do not bet real money on this.'}</p><p>These leans are a test, not picks. 52.4% wins is needed to break even.</p>
     ${recRow('Spreads', s.s, 1)}${recRow('Totals', s.t, 1)}${recRow('Bad-weather Unders', s.trial, 1)}
     ${s.clv.s || s.clv.t ? `<p class="sub">After a lean was locked, the line moved its way by ${[s.clv.s ? `${sign(s.clv.s.avg)} points on spreads (${s.clv.s.n})` : '', s.clv.t ? `${sign(s.clv.t.avg)} points on totals (${s.clv.t.n})` : ''].filter(Boolean).join(' and ')}. Staying above zero over ${ENOUGH}+ games would be the first real sign of an edge.</p>` : ''}
-    ${learned(bl.value)}${factorRecord(ps)}${propRecord(ps)}</section>`;
+    ${learned(bl.value)}${factorRecord(ps)}</section>`;
   }
   if (bt.value) h += past(bt.value);
   main.innerHTML = h; place(); spans();
@@ -215,9 +216,18 @@ function learned(b) {
   return `<details><summary>What the hourly learning has found</summary><div><p>Every hour the job replays this season and asks how far the forecast should move from the sportsbook toward the model.</p><div class="wide"><table class="data"><thead><tr><th>League</th><th>Say given to the model</th><th>Brier: line</th><th>Model</th><th>Forecast</th></tr></thead><tbody>${L.map(([k, x]) => `<tr><td>${LEAGUES[k].name}<br><span class="sub">${x.n} games</span></td><td>${p1(x.w)}</td><td>${x.line.toFixed(3)}</td><td>${x.model.toFixed(3)}</td><td>${x.forecast.toFixed(3)}</td></tr>`).join('')}</tbody></table></div><p class="sub">Zero means the model has added nothing the sportsbook did not already know. The replay knows who really played, which helps the model a little.</p></div></details>`;
 }
 function propRecord(ps) {
-  const pr = ps.flatMap((p) => (p.props || []).filter((q) => q.y != null)); if (!pr.length) return '';
-  const c = pr.filter((q) => Math.max(q.p, 1 - q.p) >= 0.56), w = c.filter((q) => (q.p >= 0.5) === (q.y > q.ln)).length;
-  return `<details><summary>NBA points props</summary><div>${recRow('Yes or No', { W: w, L: c.length - w, P: 0 }, 1)}<p class="sub">Toss-ups are not counted. ${pr.length - c.length} skipped.</p></div></details>`;
+  const head = '<section class="card" id="props"><h2>Is it right on player props?</h2>';
+  if (S.rec === 'nfl' || S.rec === 'cfb') return `${head}<p>Only NBA points props are graded. Football props show season averages with no Yes or No, so there is nothing to mark right or wrong.</p></section>`;
+  const r = gradeProps(ps), a = r.all, n = a.W + a.L, [lo, hi] = wilson(a.W, n), calls = r.wait.filter((x) => x.side);
+  const say = !n ? 'No prop calls graded yet.' : n < ENOUGH ? `Too early to judge: ${n} of ${ENOUGH} calls.` : lo > BE ? 'Ahead of break-even so far. That is not yet proof of profit.' : hi < BE ? 'No. It is losing on player props so far.' : 'No proven edge on player props.';
+  const bet = ({ q, side }) => (side ? `${side === 'over' ? 'Over' : 'Under'} ${q.ln}` : `Toss-up at ${q.ln}`), who = ({ p, q }) => `${esc(q.n)}<br><span class="sub">${esc(p.a)} at ${esc(p.h)}</span>`;
+  const tbl = (h, rows) => `<div class="wide"><table class="data"><thead><tr>${h.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+  return `${head}<p class="answer">${say}</p>
+  <div class="tiles">${tile('Calls right', n ? p1(a.W / n) : '–', n ? `${a.W} of ${n}, needs 52.4%` : 'none graded yet')}${tile('Calls waiting', calls.length, `plus ${r.wait.length - calls.length} toss-ups`)}${tile('Average miss', r.n ? r.missModel.toFixed(1) : '–', r.n ? `points. The line missed by ${r.missLine.toFixed(1)}` : 'points, ours against the line')}</div>
+  ${n ? recRow('All calls', a, 1) + recRow('Overs', r.over, 1) + recRow('Unders', r.under, 1) : ''}
+  ${r.rows.length ? `<details open><summary>Latest prop results</summary><div>${tbl(['Player', 'Call', 'Scored', 'Result'], r.rows.slice(-30).reverse().map((x) => `<tr><td>${who(x)}</td><td>${bet(x)}</td><td>${x.g === 'out' ? '–' : x.q.y}</td><td>${x.g === 'out' ? 'Did not play' : tagOf(x.g) || '–'}</td></tr>`))}</div></details>` : ''}
+  ${calls.length ? `<details${r.rows.length ? '' : ' open'}><summary>Prop calls waiting on a final</summary><div>${tbl(['Player', 'Call', 'Chance', 'We project'], calls.map((x) => `<tr><td>${who(x)}</td><td>${bet(x)}</td><td>${pct(Math.max(x.q.p, 1 - x.q.p))}</td><td>${f1(x.q.x)}</td></tr>`))}</div></details>` : ''}
+  <p class="sub">NBA points only, up to three top scorers a team, once a line is posted. Toss-ups and players who sat out don’t count as right or wrong${r.toss || r.out ? ` (${r.toss} toss-up${r.toss === 1 ? '' : 's'}, ${r.out} sat out so far)` : ''}. Break-even assumes −110 prices.</p></section>`;
 }
 function factorRecord(ps) {
   const F = gradeFactors(ps), st = gradeStatuses(ps), all = ['nba:scorers', 'nba:b2b', 'nba:trade', 'nfl:qb', 'nfl:regulars', 'nfl:wind', 'nfl:wet', 'cfb:qb'].filter((k) => S.rec === 'all' || k.startsWith(S.rec));

@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.0 (December 28, 2026): player props record
+- New "Is it right on player props?" section on the Record page: calls right, overs and unders, average miss against the line, every recent result and the calls still waiting. It shows even before anything is graded.
+- Players who sat out are marked and not counted. A box score that fails to load is retried for three days, so its props still get graded.
+- The model is unchanged.
+
 ## 3.0.0 (December 28, 2026): line first, always reporting
 - Forecasts start from the sportsbook line. An hourly learner decides how much the model may move it (`data/blend.json`).
 - Spreads and totals say "No pick". Leans are still locked and graded. NBA totals are no longer tracked. NFL bad-weather Unders are on trial.

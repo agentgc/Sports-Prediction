@@ -47,6 +47,8 @@ async function ingest(l) {
   });
   got.sort((a, b) => a[0][1] - b[0][1]);
   for (const [g, box, qb] of got) { st.games.push(g); st.box?.push(box); st.qb?.push(qb); }
+  // A box score that failed last time gets another try for three days, so props still get graded.
+  if (l === 'nba') await pool(st.games.map((g, i) => [g, i]).filter(([g, i]) => !st.box[i] && g[1] * 60000 > NOW - 3 * DAY), 4, async ([g, i]) => { try { st.box[i] = espn.parseBox(await espn.summary(l, g[0]), g[2], st.names); } catch (x) { warn(l, 'box score retry', g[0], x.message); } });
   // Fill in missing NBA closing lines a few at a time; this builds the NBA-vs-market test.
   if (l === 'nba') await pool(st.games.filter((g) => g[7] == null && !g[9]).slice(-80), 4, async (g) => { try { const o = await espn.closingOdds(l, g[0]); g[7] = o.sp; g[8] = o.tot; if (o.sp == null) g[9] = 1; } catch (x) { if (x.status === 404) { g[7] = g[8] = null; g[9] = 1; } } });
   if (got.length) st.through = Math.max(st.through, ...got.map((x) => x[0][1]));
@@ -103,11 +105,17 @@ function grade(states, book, snaps) {
     const st = states[p.l], i = st?.games.findIndex((g) => g[0] === p.id) ?? -1; if (i < 0) continue;
     const g = st.games[i]; p.res = { hs: g[4], as: g[5] }; p.close = { sp: g[7], tot: g[8] }; n++;
     settle(p, st.box?.[i] || snaps?.games?.[p.id]);
-    for (const q of p.props || []) for (const b of st.box?.[i] || []) { const k = b.indexOf(q.id); if (k >= 0) q.y = b[k + 1]; }
   }
+  // Props wait for the box score, which can come later than the final score.
+  for (const p of book.picks) if (p.res && p.props?.some((q) => q.y == null && !q.out)) settleProps(p, states[p.l]?.box?.[states[p.l].games.findIndex((g) => g[0] === p.id)]);
   // NFL snap counts arrive a day or two after the game.
   for (const p of book.picks) if (p.res && p.l === 'nfl' && p.inj?.some((x) => x[3] == null)) settle(p, snaps?.games?.[p.id]);
   console.log('graded', n);
+}
+// box = [[id, pts, id, pts...] home, away]; a player who is not in it did not play.
+function settleProps(p, box) {
+  if (!box) return;
+  for (const q of p.props) { q.y = null; for (const b of box) for (let k = 0; k < b.length; k += 2) if (b[k] === q.id) q.y = b[k + 1]; if (q.y == null) q.out = 1; }
 }
 function settle(p, b) { if (b) for (const x of p.inj || []) x[3] = b.some((s) => s.includes(x[0])) ? 1 : 0; }
 
